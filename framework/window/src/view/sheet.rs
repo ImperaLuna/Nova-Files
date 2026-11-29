@@ -424,10 +424,12 @@ impl MainWindow {
         (entry, index): (&Entry, usize),
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        listing
-            .folders
-            .is_some()
+        self.shows_folders()
             .then(|| self.folder_link(listing.path_of(entry), index, cx))
+    }
+
+    fn shows_folders(&self) -> bool {
+        self.showing_found() || self.listed_page().is_some_and(PageRef::folder_column)
     }
 
     fn size_cell(&self, index: usize, text: String, colors: &Colors) -> AnyElement {
@@ -448,8 +450,7 @@ impl MainWindow {
                 .child(column.head)
                 .into_any_element()
         });
-        let listed = self.listed_page().is_some_and(PageRef::folder_column);
-        let folder = (self.showing_found() || listed).then(folder_head);
+        let folder = self.shows_folders().then(folder_head);
         let widths = self.column_widths(cx);
         let shown = (part.is_some(), folder.is_some());
         let grips = self.column_grips(shown, widths, cx);

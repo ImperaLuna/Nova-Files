@@ -119,6 +119,8 @@ async fn games_names_each_library(cx: &mut TestAppContext) {
     .await;
     cx.run_until_parked();
     assert!(cx.debug_bounds("head-library").is_some());
+    assert!(cx.debug_bounds("folder-header").is_none());
+    assert!(cx.debug_bounds("folder-0").is_none());
     assert!(cx.debug_bounds("place-games-here").is_some());
 }
 
