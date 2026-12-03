@@ -15,7 +15,6 @@ const EVERYWHERE: &str = "Everywhere";
 const HERE_ONLY: &str = "Here only";
 const NO_MATCHES: &str = "No matches";
 const CANT_SEARCH: &str = "Can't search";
-const SEARCH_LABEL: &str = "Search";
 
 impl SearchPart {
     pub(crate) fn bar(&self, cx: &Context<Self>) -> AnyElement {
@@ -32,12 +31,6 @@ impl SearchPart {
     }
 
     fn search_box(&self, capsule: Div, colors: &Colors, entity: &Entity<Self>, cx: &App) -> Div {
-        if self.host.entries.read(cx).picker() {
-            return capsule
-                .text_color(colors.text_dim)
-                .child(icon(Icon::Search, size::BUTTON_ICON, colors.text_dim))
-                .child(div().min_w_0().truncate().child(SEARCH_LABEL));
-        }
         let part = entity.downgrade();
         capsule
             .on_action(move |_: &CursorDown, _, cx| {

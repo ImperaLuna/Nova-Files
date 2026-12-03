@@ -49,7 +49,12 @@ impl MainWindow {
     pub(super) fn settle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.search.focus_to.take() {
             Some(FocusTo::Results) => {
-                window.focus(&self.focus, cx);
+                let results = if self.picker() {
+                    self.keys_home(cx)
+                } else {
+                    self.focus.clone()
+                };
+                window.focus(&results, cx);
                 if self.cursor().is_none() {
                     self.move_cursor(
                         crate::selection::Move::Down,

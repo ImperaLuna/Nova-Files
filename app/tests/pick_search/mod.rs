@@ -1,0 +1,99 @@
+use super::*;
+
+fn deep_tree() -> TempFolder {
+    let tree = picker_tree();
+    fs::write(tree.path().join("Projects/nova/deep.txt"), "").unwrap();
+    tree
+}
+
+async fn search_for(view: &Entity<MainWindow>, cx: &mut VisualTestContext, query: &str) {
+    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_input(query);
+    view.condition::<WindowEvent>(cx, |view, _| {
+        view.searching() && view.entry_names() == ["deep.txt"]
+    })
+    .await;
+}
+
+#[gpui::test]
+async fn ctrl_f_searches_and_a_found_file_is_picked_where_it_is(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    cx.update(nova_files_window::bind_window_keys);
+    let (view, cx, answers) = picker(cx, &tree, tree.path(), FILES).await;
+    search_for(&view, cx, "deep").await;
+    assert_eq!(name(&view, cx).as_deref(), Some(""));
+
+    click(cx, "entry-0");
+    assert_eq!(name(&view, cx).as_deref(), Some("deep.txt"));
+    click(cx, "pick-accept");
+    assert_eq!(
+        answers.try_recv().ok(),
+        Some(picked(tree.path().join("Projects/nova/deep.txt")))
+    );
+}
+
+#[gpui::test]
+async fn a_click_puts_the_caret_in_the_search_box(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    let (view, cx, _answers) = picker(cx, &tree, tree.path(), FILES).await;
+    click(cx, "search-box");
+    cx.simulate_input("deep");
+    view.condition::<WindowEvent>(cx, |view, _| {
+        view.searching() && view.entry_names() == ["deep.txt"]
+    })
+    .await;
+    assert_eq!(name(&view, cx).as_deref(), Some(""));
+}
+
+#[gpui::test]
+async fn a_double_click_on_a_found_file_picks_it(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    cx.update(nova_files_window::bind_window_keys);
+    let (view, cx, answers) = picker(cx, &tree, tree.path(), FILES).await;
+    search_for(&view, cx, "deep").await;
+
+    double_click(cx, "entry-0");
+    assert_eq!(
+        answers.try_recv().ok(),
+        Some(picked(tree.path().join("Projects/nova/deep.txt")))
+    );
+}
+
+#[gpui::test]
+async fn saving_over_a_found_file_goes_to_its_folder_first(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    cx.update(nova_files_window::bind_window_keys);
+    let (view, cx, answers) = picker(cx, &tree, tree.path(), save("report.txt")).await;
+    search_for(&view, cx, "deep").await;
+
+    click(cx, "entry-0");
+    click(cx, "pick-accept");
+    let folder = tree.path().join("Projects/nova");
+    wait_for_folder(&view, cx, &folder).await;
+    wait_for_name(&view, cx, "deep.txt").await;
+    assert!(!view.read_with(cx, |view, _| view.searching()));
+    assert!(answers.try_recv().is_err());
+
+    click(cx, "pick-accept");
+    assert_eq!(asked(&view, cx).await, Some(OsString::from("deep (2).txt")));
+}
+
+#[gpui::test]
+async fn a_name_typed_while_searching_saves_in_the_folder_searched_from(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    cx.update(nova_files_window::bind_window_keys);
+    let (view, cx, answers) = picker(cx, &tree, tree.path(), save("report.txt")).await;
+    search_for(&view, cx, "deep").await;
+
+    click(cx, "pick-accept");
+    view.condition::<WindowEvent>(cx, |view, _| !view.searching())
+        .await;
+    wait_for_folder(&view, cx, tree.path()).await;
+    wait_for_name(&view, cx, "report.txt").await;
+    assert!(answers.try_recv().is_err());
+}
