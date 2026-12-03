@@ -8,6 +8,7 @@ mod common;
 mod pick_filter;
 mod pick_keys;
 mod pick_names;
+mod pick_search;
 mod pick_several;
 mod pick_sidebar;
 mod pick_state;
@@ -85,7 +86,11 @@ async fn picker_with<'a>(
         data: home.join(".local/share"),
         drive_trashes: false,
     };
-    let core = nova_files::spawn_with(nova_files::IDLE_EXIT, Some(core_home), None, None).unwrap();
+    let index = nova_files::IndexPlace {
+        folder: home.with_extension("cache"),
+    };
+    let core =
+        nova_files::spawn_with(nova_files::IDLE_EXIT, Some(core_home), None, Some(index)).unwrap();
     let start = folder.to_owned();
     cx.update(|cx| cx.set_global(nova_files::parts()));
     let (view, cx) =

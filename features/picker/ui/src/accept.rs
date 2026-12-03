@@ -1,4 +1,4 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use gpui::Context;
@@ -22,7 +22,7 @@ impl PickerPart {
             return;
         }
         let text = pick.name.read(cx).text().to_owned();
-        let Some(folder) = self.folder_of(cx) else {
+        let Some(folder) = self.folder_of(cx).filter(|_| !self.shows_found(cx)) else {
             self.accept_on_page(&text, cx);
             cx.notify();
             return;
@@ -63,16 +63,31 @@ impl PickerPart {
         cx.notify();
     }
 
+    fn shows_found(&self, cx: &Context<Self>) -> bool {
+        self.host
+            .entries
+            .read(cx)
+            .listing()
+            .is_some_and(|listing| listing.folders.is_some())
+    }
+
     fn accept_on_page(&mut self, text: &str, cx: &mut Context<Self>) {
         let home = self.host.home.clone();
-        match typed::read(text, &home, &home) {
-            Typed::Folder(path) => return self.jump(&path, false, cx),
-            Typed::Path(path) => return self.jump(&path, true, cx),
+        let here = self.folder_of(cx);
+        let typed = typed::read(text, &home, here.as_deref().unwrap_or(&home));
+        match &typed {
+            Typed::Folder(path) => return self.jump(path, false, cx),
+            Typed::Path(path) => return self.jump(path, true, cx),
             Typed::Nothing | Typed::Name(_) => {}
         }
-        let Some(mode) = self.pick.as_ref().map(|pick| pick.mode) else {
+        let Some(pick) = &self.pick else {
             return;
         };
+        let mode = pick.mode;
+        let clicked = pick
+            .copied
+            .as_ref()
+            .is_some_and(|(_, copied)| copied == text);
         let selected: Vec<(EntryKind, PathBuf)> = {
             let entries = self.host.entries.read(cx);
             let Some(listing) = entries.listing() else {
@@ -98,6 +113,27 @@ impl PickerPart {
                 self.answer_all(paths, cx);
             }
             (Mode::Files | Mode::Save, [(EntryKind::Folder, path)]) => self.go(path.clone(), cx),
+            (Mode::Save, [(EntryKind::File, path)]) => {
+                let name = match typed {
+                    Typed::Name(name) if !clicked => OsString::from(name),
+                    Typed::Nothing | Typed::Name(_) | Typed::Folder(_) | Typed::Path(_) => {
+                        path.file_name().map(OsStr::to_owned).unwrap_or_default()
+                    }
+                };
+                if let Some(folder) = path.parent() {
+                    self.go_with_name(folder, name, false, cx);
+                }
+            }
+            (Mode::Folders, []) => {
+                if let Some(folder) = here {
+                    self.answer(folder, cx);
+                }
+            }
+            (Mode::Files | Mode::Save, []) => {
+                if let (Some(folder), Typed::Name(name)) = (here, typed) {
+                    self.go_with_name(&folder, OsString::from(name), false, cx);
+                }
+            }
             _ => {}
         }
     }
@@ -200,12 +236,22 @@ impl PickerPart {
     }
 
     fn jump(&mut self, path: &Path, fallback: bool, cx: &mut Context<Self>) {
+        self.go_with_name(path, OsString::new(), fallback, cx);
+    }
+
+    fn go_with_name(
+        &mut self,
+        path: &Path,
+        name: OsString,
+        fallback: bool,
+        cx: &mut Context<Self>,
+    ) {
         let folder = tidy(path);
         self.go(folder.clone(), cx);
         if let Some(pick) = &mut self.pick {
             pick.jump = Some(Jump {
                 fallback,
-                name: OsString::new(),
+                name,
                 folder,
             });
         }

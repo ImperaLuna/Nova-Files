@@ -184,9 +184,14 @@ impl PickerPart {
             entries
                 .listing()
                 .filter(|shown| shown.id == listing)
-                .and_then(|shown| entry_at(&shown.entries, id))
-                .filter(|entry| entry.kind == EntryKind::File)
-                .and_then(|entry| Some(self.folder_of(cx)?.join(&entry.name)))
+                .and_then(|shown| {
+                    let entry = entry_at(&shown.entries, id)
+                        .filter(|entry| entry.kind == EntryKind::File)?;
+                    match shown.folders {
+                        Some(_) => Some(shown.path_of(entry)),
+                        None => Some(self.folder_of(cx)?.join(&entry.name)),
+                    }
+                })
         };
         path.is_some_and(|path| self.answer_all(vec![path], cx))
     }

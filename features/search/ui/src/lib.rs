@@ -163,9 +163,6 @@ impl SearchPart {
     }
 
     fn focus_search(&mut self, _: &FocusSearch, _: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.host.entries.read(cx).picker() {
-            return false;
-        }
         self.focus_box(cx);
         true
     }
