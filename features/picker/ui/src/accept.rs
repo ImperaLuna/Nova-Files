@@ -80,9 +80,14 @@ impl PickerPart {
             Typed::Path(path) => return self.jump(path, true, cx),
             Typed::Nothing | Typed::Name(_) => {}
         }
-        let Some(mode) = self.pick.as_ref().map(|pick| pick.mode) else {
+        let Some(pick) = &self.pick else {
             return;
         };
+        let mode = pick.mode;
+        let clicked = pick
+            .copied
+            .as_ref()
+            .is_some_and(|(_, copied)| copied == text);
         let selected: Vec<(EntryKind, PathBuf)> = {
             let entries = self.host.entries.read(cx);
             let Some(listing) = entries.listing() else {
@@ -110,8 +115,8 @@ impl PickerPart {
             (Mode::Files | Mode::Save, [(EntryKind::Folder, path)]) => self.go(path.clone(), cx),
             (Mode::Save, [(EntryKind::File, path)]) => {
                 let name = match typed {
-                    Typed::Name(name) => OsString::from(name),
-                    Typed::Nothing | Typed::Folder(_) | Typed::Path(_) => {
+                    Typed::Name(name) if !clicked => OsString::from(name),
+                    Typed::Nothing | Typed::Name(_) | Typed::Folder(_) | Typed::Path(_) => {
                         path.file_name().map(OsStr::to_owned).unwrap_or_default()
                     }
                 };
@@ -119,7 +124,12 @@ impl PickerPart {
                     self.go_with_name(folder, name, false, cx);
                 }
             }
-            (Mode::Save, []) => {
+            (Mode::Folders, []) => {
+                if let Some(folder) = here {
+                    self.answer(folder, cx);
+                }
+            }
+            (Mode::Files | Mode::Save, []) => {
                 if let (Some(folder), Typed::Name(name)) = (here, typed) {
                     self.go_with_name(&folder, OsString::from(name), false, cx);
                 }

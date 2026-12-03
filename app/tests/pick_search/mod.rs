@@ -10,7 +10,7 @@ async fn search_for(view: &Entity<MainWindow>, cx: &mut VisualTestContext, query
     cx.simulate_keystrokes("ctrl-f");
     cx.simulate_input(query);
     view.condition::<WindowEvent>(cx, |view, _| {
-        view.searching() && view.entry_names() == ["deep.txt"]
+        view.searching() && view.entry_names().len() == 1
     })
     .await;
 }
@@ -95,5 +95,26 @@ async fn a_name_typed_while_searching_saves_in_the_folder_searched_from(cx: &mut
         .await;
     wait_for_folder(&view, cx, tree.path()).await;
     wait_for_name(&view, cx, "report.txt").await;
+    assert!(answers.try_recv().is_err());
+}
+
+#[gpui::test]
+async fn saving_over_a_found_file_keeps_its_name_byte_for_byte(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let found = OsString::from_vec(b"deep\xe9.txt".to_vec());
+    let folder = tree.path().join("Projects/nova");
+    fs::write(folder.join(&found), "").unwrap();
+    cx.update(nova_files_window::bind_window_keys);
+    let (view, cx, answers) = picker(cx, &tree, tree.path(), save("report.txt")).await;
+    search_for(&view, cx, "deep").await;
+
+    click(cx, "entry-0");
+    click(cx, "pick-accept");
+    wait_for_folder(&view, cx, &folder).await;
+    view.condition::<WindowEvent>(cx, |view, _| !view.searching())
+        .await;
+    click(cx, "pick-accept");
+    assert!(asked(&view, cx).await.is_some());
     assert!(answers.try_recv().is_err());
 }
