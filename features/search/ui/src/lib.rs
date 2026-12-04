@@ -135,6 +135,14 @@ impl SearchPart {
         self.host.nav.update(cx, |nav, cx| nav.focus(handle, cx));
     }
 
+    fn search_typed(&mut self, text: &str, cx: &mut Context<Self>) {
+        let field = self.field(cx);
+        field.update(cx, |field, cx| field.set_text(text, cx));
+        let handle = field.focus_handle(cx);
+        self.host.nav.update(cx, |nav, cx| nav.focus(handle, cx));
+        self.query_changed(cx);
+    }
+
     pub(crate) fn focus_results(&self, cx: &mut Context<Self>) {
         self.host.nav.update(cx, Navigator::focus_results);
     }
@@ -200,6 +208,7 @@ impl Part for SearchPart {
                 NavEvent::TabClosed(tab) => {
                     part.tabs.closed(*tab);
                 }
+                NavEvent::SearchTyped(text) => part.search_typed(text, cx),
                 NavEvent::Asked | NavEvent::Left => {}
             }),
         ];

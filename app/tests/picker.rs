@@ -189,6 +189,7 @@ async fn enter_on_a_typed_name_picks_that_file(cx: &mut TestAppContext) {
     let _watchdog = Watchdog::start();
     let tree = picker_tree();
     let (_view, cx, answers) = picker(cx, &tree, tree.path(), FILES).await;
+    click(cx, "pick-name");
     cx.simulate_input("missing.txt");
     cx.simulate_keystrokes("enter");
     assert!(answers.try_recv().is_err());
@@ -207,6 +208,7 @@ async fn a_typed_folder_name_goes_into_it(cx: &mut TestAppContext) {
     let _watchdog = Watchdog::start();
     let tree = picker_tree();
     let (view, cx, answers) = picker(cx, &tree, tree.path(), FILES).await;
+    click(cx, "pick-name");
     cx.simulate_input("Projects");
     cx.simulate_keystrokes("enter");
     wait_for_folder(&view, cx, &tree.path().join("Projects")).await;
@@ -228,7 +230,7 @@ async fn the_window_keys_work_from_the_name_box(cx: &mut TestAppContext) {
 async fn typing_goes_to_the_name_box_after_focus_is_lost(cx: &mut TestAppContext) {
     let _watchdog = Watchdog::start();
     let tree = picker_tree();
-    let (view, cx, _answers) = picker(cx, &tree, tree.path(), FILES).await;
+    let (view, cx, _answers) = picker(cx, &tree, tree.path(), save("")).await;
     cx.update(gpui::Window::blur);
     cx.run_until_parked();
     cx.simulate_input("plan");
@@ -239,7 +241,7 @@ async fn typing_goes_to_the_name_box_after_focus_is_lost(cx: &mut TestAppContext
 async fn leaving_the_path_bar_gives_the_name_box_its_keys_back(cx: &mut TestAppContext) {
     let _watchdog = Watchdog::start();
     let tree = picker_tree();
-    let (view, cx, _answers) = picker(cx, &tree, tree.path(), FILES).await;
+    let (view, cx, _answers) = picker(cx, &tree, tree.path(), save("")).await;
     click(cx, "path-fill");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
@@ -527,6 +529,7 @@ async fn a_folder_name_typed_goes_in_and_empties_the_box(cx: &mut TestAppContext
     let _watchdog = Watchdog::start();
     let tree = picker_tree();
     let (view, cx, answers) = picker(cx, &tree, tree.path(), FOLDERS).await;
+    click(cx, "pick-name");
     cx.simulate_input("Projects");
     cx.simulate_keystrokes("enter");
     wait_for_folder(&view, cx, &tree.path().join("Projects")).await;

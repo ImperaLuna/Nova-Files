@@ -6,6 +6,7 @@ async fn arrows_put_the_file_selected_in_the_box(cx: &mut TestAppContext) {
     let tree = picker_tree();
     cx.update(nova_files_window::bind_window_keys);
     let (view, cx, answers) = picker(cx, &tree, tree.path(), FILES).await;
+    click(cx, "pick-name");
     cx.simulate_input("typed");
 
     cx.simulate_keystrokes("down");

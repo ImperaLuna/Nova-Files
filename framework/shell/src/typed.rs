@@ -12,6 +12,10 @@ pub enum Typed {
     Name(String),
 }
 
+pub fn starts_path(text: &str) -> bool {
+    text.starts_with(HOME) || text.starts_with(SEPARATOR)
+}
+
 pub fn read(text: &str, home: &Path, folder: &Path) -> Typed {
     let text = text.trim();
     if text.is_empty() {
