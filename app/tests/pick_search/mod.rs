@@ -178,3 +178,14 @@ async fn a_typed_name_that_matches_nothing_still_lets_a_folder_be_picked(cx: &mu
         Some(picked(tree.path().join("Projects")))
     );
 }
+
+#[gpui::test]
+async fn a_typed_name_that_matches_nothing_picks_nothing_on_its_own(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    let (_view, cx, answers) = picker(cx, &tree, tree.path(), FOLDERS).await;
+    click(cx, "pick-name");
+    cx.simulate_input("Projcts");
+    cx.simulate_keystrokes("enter");
+    assert!(answers.try_recv().is_err());
+}

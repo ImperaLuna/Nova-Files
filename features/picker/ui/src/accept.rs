@@ -217,7 +217,20 @@ impl PickerPart {
         let Some(pick) = &self.pick else { return };
         match pick.mode {
             Mode::Save => self.save_new(folder, name, cx),
-            Mode::Folders => self.accept_selection(folder, cx),
+            Mode::Folders => {
+                let picks: Vec<PathBuf> = self
+                    .host
+                    .entries
+                    .read(cx)
+                    .selected()
+                    .iter()
+                    .filter(|entry| entry.kind == EntryKind::Folder)
+                    .map(|entry| folder.join(&entry.name))
+                    .collect();
+                if !picks.is_empty() {
+                    self.answer_all(picks, cx);
+                }
+            }
             Mode::Files => {
                 let lone_folder = match self.host.entries.read(cx).selected()[..] {
                     [entry] if entry.kind == EntryKind::Folder => Some(entry.name.clone()),
