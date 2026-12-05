@@ -118,3 +118,74 @@ async fn saving_over_a_found_file_keeps_its_name_byte_for_byte(cx: &mut TestAppC
     assert!(asked(&view, cx).await.is_some());
     assert!(answers.try_recv().is_err());
 }
+
+#[gpui::test]
+async fn typing_in_an_open_picker_searches(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    let (view, cx, _answers) = picker(cx, &tree, tree.path(), FILES).await;
+    cx.simulate_input("deep");
+    view.condition::<WindowEvent>(cx, |view, _| {
+        view.searching() && view.entry_names() == ["deep.txt"]
+    })
+    .await;
+    assert_eq!(name(&view, cx).as_deref(), Some(""));
+}
+
+#[gpui::test]
+async fn typing_after_a_click_on_a_file_searches(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    let (view, cx, _answers) = picker(cx, &tree, tree.path(), FILES).await;
+    click(cx, "entry-1");
+    assert_eq!(name(&view, cx).as_deref(), Some("notes (2).txt"));
+    cx.simulate_input("deep");
+    view.condition::<WindowEvent>(cx, |view, _| view.searching())
+        .await;
+}
+
+#[gpui::test]
+async fn a_typed_path_still_goes_to_the_name_box(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    let (view, cx, _answers) = picker(cx, &tree, tree.path(), FOLDERS).await;
+    cx.simulate_input("~/Projects");
+    assert_eq!(name(&view, cx).as_deref(), Some("~/Projects"));
+    assert!(!view.read_with(cx, |view, _| view.searching()));
+}
+
+#[gpui::test]
+async fn typing_in_a_save_picker_names_the_file(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    let (view, cx, _answers) = picker(cx, &tree, tree.path(), save("report.txt")).await;
+    cx.simulate_input("plan");
+    assert_eq!(name(&view, cx).as_deref(), Some("plan.txt"));
+    assert!(!view.read_with(cx, |view, _| view.searching()));
+}
+
+#[gpui::test]
+async fn a_typed_name_that_matches_nothing_still_lets_a_folder_be_picked(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    let (_view, cx, answers) = picker(cx, &tree, tree.path(), FOLDERS).await;
+    click(cx, "pick-name");
+    cx.simulate_input("nothing here");
+    click(cx, "entry-0");
+    click(cx, "pick-accept");
+    assert_eq!(
+        answers.try_recv().ok(),
+        Some(picked(tree.path().join("Projects")))
+    );
+}
+
+#[gpui::test]
+async fn a_typed_name_that_matches_nothing_picks_nothing_on_its_own(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    let (_view, cx, answers) = picker(cx, &tree, tree.path(), FOLDERS).await;
+    click(cx, "pick-name");
+    cx.simulate_input("Projcts");
+    cx.simulate_keystrokes("enter");
+    assert!(answers.try_recv().is_err());
+}

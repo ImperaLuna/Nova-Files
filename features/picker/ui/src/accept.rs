@@ -214,12 +214,32 @@ impl PickerPart {
     }
 
     fn save_at(&mut self, folder: &Path, name: OsString, cx: &mut Context<Self>) {
-        if self
-            .pick
-            .as_ref()
-            .is_some_and(|pick| pick.mode == Mode::Save)
-        {
-            self.save_new(folder, name, cx);
+        let Some(pick) = &self.pick else { return };
+        match pick.mode {
+            Mode::Save => self.save_new(folder, name, cx),
+            Mode::Folders => {
+                let picks: Vec<PathBuf> = self
+                    .host
+                    .entries
+                    .read(cx)
+                    .selected()
+                    .iter()
+                    .filter(|entry| entry.kind == EntryKind::Folder)
+                    .map(|entry| folder.join(&entry.name))
+                    .collect();
+                if !picks.is_empty() {
+                    self.answer_all(picks, cx);
+                }
+            }
+            Mode::Files => {
+                let lone_folder = match self.host.entries.read(cx).selected()[..] {
+                    [entry] if entry.kind == EntryKind::Folder => Some(entry.name.clone()),
+                    _ => None,
+                };
+                if let Some(name) = lone_folder {
+                    self.go(folder.join(name), cx);
+                }
+            }
         }
     }
 
@@ -279,6 +299,7 @@ impl PickerPart {
         }
         pick.conflict = None;
         pick.copied = None;
+        pick.naming = false;
         if let Some(jump) = pick.jump.take().filter(|jump| jump.folder == listing.path) {
             pick.name.update(cx, |field, cx| {
                 field.set_text(&jump.name.to_string_lossy(), cx);

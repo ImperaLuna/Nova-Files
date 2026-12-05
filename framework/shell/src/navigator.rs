@@ -59,6 +59,7 @@ pub enum NavEvent {
     Left,
     TabShown(TabId),
     TabClosed(TabId),
+    SearchTyped(String),
 }
 
 #[derive(Debug, Default)]
@@ -133,6 +134,10 @@ impl Navigator {
     ) {
         self.asks.push(NavAsk::PopUp(PopUp { at, groups }));
         cx.emit(NavEvent::Asked);
+    }
+
+    pub fn search_typed(&mut self, text: String, cx: &mut Context<Self>) {
+        cx.emit(NavEvent::SearchTyped(text));
     }
 
     pub fn focus_list(&mut self, cx: &mut Context<Self>) {

@@ -50,6 +50,7 @@ async fn a_typed_name_means_the_file_with_those_bytes(cx: &mut TestAppContext) {
     let _watchdog = Watchdog::start();
     let tree = look_alike_tree();
     let (view, cx, answers) = picker(cx, &tree, tree.path(), FILES).await;
+    click(cx, "pick-name");
     cx.simulate_input("caf\u{fffd}.txt");
     cx.simulate_keystrokes("enter");
     assert_eq!(
@@ -65,6 +66,7 @@ async fn a_typed_paths_file_name_keeps_its_spaces(cx: &mut TestAppContext) {
     fs::write(tree.path().join(" notes.txt"), "").unwrap();
     let projects = tree.path().join("Projects");
     let (view, cx, answers) = picker(cx, &tree, &projects, FILES).await;
+    click(cx, "pick-name");
     cx.simulate_input("../ notes.txt");
     cx.simulate_keystrokes("enter");
     wait_for_name(&view, cx, " notes.txt").await;
@@ -87,6 +89,7 @@ async fn retyping_a_clicked_name_means_what_was_typed(cx: &mut TestAppContext) {
             .unwrap()
     });
     click(cx, format!("entry-{first}").leak());
+    click(cx, "pick-name");
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("caf\u{fffd}.txt");
     cx.simulate_keystrokes("enter");
@@ -152,6 +155,7 @@ async fn a_space_typed_into_the_name_stays_in_it(cx: &mut TestAppContext) {
     fs::write(tree.path().join("a b.txt"), "").unwrap();
     cx.update(nova_files_window::bind_window_keys);
     let (view, cx, answers) = picker(cx, &tree, tree.path(), FILES).await;
+    click(cx, "pick-name");
     cx.simulate_keystrokes("a space");
     cx.simulate_input("b.txt");
     cx.simulate_keystrokes("enter");

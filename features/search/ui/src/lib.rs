@@ -38,6 +38,7 @@ struct TabSearch {
 pub struct SearchPart {
     host: Host,
     tabs: PerTab<TabSearch>,
+    typed_ahead: bool,
     _watching: Vec<Subscription>,
 }
 
@@ -135,11 +136,35 @@ impl SearchPart {
         self.host.nav.update(cx, |nav, cx| nav.focus(handle, cx));
     }
 
+    fn settle_typed_ahead(&mut self, window: &Window, cx: &App) {
+        let landed = self
+            .shown_field(cx)
+            .is_some_and(|field| field.focus_handle(cx).is_focused(window));
+        if landed {
+            self.typed_ahead = false;
+        }
+    }
+
+    fn search_typed(&mut self, text: &str, cx: &mut Context<Self>) {
+        let field = self.field(cx);
+        let query = if self.typed_ahead {
+            format!("{}{text}", field.read(cx).text())
+        } else {
+            text.to_owned()
+        };
+        self.typed_ahead = true;
+        field.update(cx, |field, cx| field.set_text(&query, cx));
+        let handle = field.focus_handle(cx);
+        self.host.nav.update(cx, |nav, cx| nav.focus(handle, cx));
+        self.query_changed(cx);
+    }
+
     pub(crate) fn focus_results(&self, cx: &mut Context<Self>) {
         self.host.nav.update(cx, Navigator::focus_results);
     }
 
     fn field_event(&mut self, event: TextFieldEvent, cx: &mut Context<Self>) {
+        self.typed_ahead = false;
         match event {
             TextFieldEvent::Changed => self.query_changed(cx),
             TextFieldEvent::Submitted => self.focus_results(cx),
@@ -200,6 +225,7 @@ impl Part for SearchPart {
                 NavEvent::TabClosed(tab) => {
                     part.tabs.closed(*tab);
                 }
+                NavEvent::SearchTyped(text) => part.search_typed(text, cx),
                 NavEvent::Asked | NavEvent::Left => {}
             }),
         ];
@@ -208,6 +234,7 @@ impl Part for SearchPart {
         Self {
             host: host.clone(),
             tabs,
+            typed_ahead: false,
             _watching: watching,
         }
     }
@@ -217,7 +244,10 @@ impl Part for SearchPart {
         slots.sends::<Command>();
         slots.before(Self::focus_search);
         slots.key_down(Self::key_down);
-        slots.shrinking_bar_at(BarRank::FIRST, |part, _, _, cx| Some(part.bar(cx)));
+        slots.shrinking_bar_at(BarRank::FIRST, |part, _, window, cx| {
+            part.settle_typed_ahead(window, cx);
+            Some(part.bar(cx))
+        });
         slots.path_chip_at(ChipRank::FIRST, Self::scope_chip);
         slots.overlay(Self::no_matches);
         slots.overlay(Self::match_count);

@@ -2,13 +2,15 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Pixels, Size, Subscription,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Pixels, Size,
+    Subscription,
 };
 use nova_files_api::numbered::stem;
 use nova_files_api::{Entry, EntryId, EntryKind, Listing, ListingId, Unreadable};
 use nova_files_picker_api::{PickAnswer, PickId, PickKind, PickRequest};
 use nova_files_properties_api::{Event as PropertiesEvent, PropertiesId};
 use nova_files_shell::text::{TextField, TextFieldEvent};
+use nova_files_shell::typed;
 use nova_files_shell::{Click, ClickAnswer, Host, Location, Navigator, Part, SelectionMade, Slots};
 
 use crate::size::{PICKER, PickerState};
@@ -33,6 +35,7 @@ pub struct Picking {
     pub(crate) filter: Option<usize>,
     pub(crate) filter_menu: bool,
     pub(crate) quiet: bool,
+    pub(crate) naming: bool,
     _name_events: Subscription,
 }
 
@@ -115,6 +118,7 @@ impl PickerPart {
             filter: first_filter,
             filter_menu: false,
             quiet: false,
+            naming: false,
             _name_events: name_events,
         });
         cx.notify();
@@ -132,6 +136,34 @@ impl PickerPart {
     pub fn name_focus(&self, cx: &App) -> Option<FocusHandle> {
         let pick = self.pick.as_ref()?;
         Some(pick.name.read(cx).focus_handle(cx))
+    }
+
+    pub(crate) fn typed_to_search(&self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let Some(pick) = &self.pick else { return false };
+        let held = event.keystroke.modifiers;
+        if pick.mode == Mode::Save || held.control || held.alt || held.platform || held.function {
+            return false;
+        }
+        let Some(typed) = event.keystroke.key_char.clone() else {
+            return false;
+        };
+        let text = pick.name.read(cx).text();
+        let resting = !pick.naming
+            && (text.is_empty()
+                || pick
+                    .copied
+                    .as_ref()
+                    .is_some_and(|(_, copied)| copied == text));
+        let plain = !typed
+            .chars()
+            .any(|letter| letter.is_control() || letter.is_whitespace());
+        if !resting || !plain || typed::starts_path(&typed) {
+            return false;
+        }
+        self.host
+            .nav
+            .update(cx, |nav, cx| nav.search_typed(typed, cx));
+        true
     }
 
     pub fn conflict(&self) -> Option<&Conflict> {
@@ -242,6 +274,7 @@ impl PickerPart {
             (entries.listing().cloned(), ids)
         };
         let Some(pick) = &mut self.pick else { return };
+        pick.naming = false;
         if std::mem::take(&mut pick.quiet) || pick.mode == Mode::Folders {
             return;
         }

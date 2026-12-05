@@ -60,3 +60,12 @@ fn dots_alone_are_folders() {
     );
     assert_eq!(typed("..notes"), Typed::Name("..notes".to_owned()));
 }
+
+#[test]
+fn a_path_starts_at_home_or_the_root() {
+    assert!(super::starts_path("~"));
+    assert!(super::starts_path("/"));
+    assert!(super::starts_path("~/Documents"));
+    assert!(!super::starts_path("notes"));
+    assert!(!super::starts_path(""));
+}

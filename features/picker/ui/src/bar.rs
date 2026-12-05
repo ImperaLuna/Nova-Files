@@ -1,7 +1,7 @@
 use gpui::{
-    Anchor, AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    anchored, deferred, div, prelude::FluentBuilder as _,
+    Anchor, AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, anchored, deferred, div, prelude::FluentBuilder as _,
 };
 use nova_files_shell::Scene;
 use nova_files_shell::theme::{Colors, radius, size, text};
@@ -39,6 +39,19 @@ fn bar(pick: &Picking, cx: &Context<PickerPart>) -> impl IntoElement {
         .px(size::PLACE_PAD)
         .rounded(radius::CONTROL)
         .bg(colors.raised)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, _, _| {
+                if let Some(pick) = &mut this.pick {
+                    pick.naming = true;
+                }
+            }),
+        )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if this.typed_to_search(event, cx) {
+                cx.stop_propagation();
+            }
+        }))
         .child(pick.name.clone());
     let controls = div()
         .flex()
