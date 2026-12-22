@@ -5,6 +5,7 @@ use gpui::{
     MouseDownEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
+use super::row::detail;
 use crate::theme::{Colors, radius, size, text};
 use crate::window::{FocusTo, MainWindow, short_folder};
 
@@ -18,6 +19,9 @@ impl MainWindow {
         let colors = Colors::of(cx);
         let folder = path.parent().unwrap_or(&path);
         let label = short_folder(folder, &self.home);
+        if self.picker() {
+            return detail(label, &colors).into_any_element();
+        }
         div()
             .id(("folder", index))
             .debug_selector(move || format!("folder-{index}"))

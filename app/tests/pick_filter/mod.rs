@@ -49,12 +49,31 @@ async fn the_first_type_dims_the_files_it_leaves_out(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, MainWindow::pick_filter), Some(0));
     assert_eq!(dimmed(&view, cx, 4), [3]);
 
-    click(cx, "entry-3");
-    click(cx, "pick-accept");
+    double_click(cx, "entry-3");
+    assert_eq!(view.read_with(cx, |view, _| view.selection()), None);
+    assert!(answers.try_recv().is_err());
+
+    double_click(cx, "entry-2");
     assert_eq!(
         answers.try_recv(),
-        Ok(picked_with(tree.path().join("report.pdf"), Some(0)))
+        Ok(picked_with(tree.path().join("notes.txt"), Some(0)))
     );
+}
+
+#[gpui::test]
+async fn escape_closes_the_menu_and_leaves_the_picker_open(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let (_view, cx, answers) = picker_with(cx, &tree, tree.path(), FILES, text_and_pdfs).await;
+    click(cx, "pick-filter");
+    assert!(shown(cx, "pick-filter-all"));
+
+    cx.simulate_keystrokes("escape");
+    assert!(!shown(cx, "pick-filter-all"));
+    assert!(answers.try_recv().is_err());
+
+    cx.simulate_keystrokes("escape");
+    assert_eq!(answers.try_recv(), Ok(PickAnswer::Cancelled));
 }
 
 #[gpui::test]

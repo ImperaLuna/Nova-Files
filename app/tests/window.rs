@@ -477,7 +477,7 @@ async fn a_picker_still_goes_into_folders(cx: &mut TestAppContext) {
     let (request, answers) = pick_request(OPEN_ONE);
     view.update_in(cx, |view, window, cx| view.set_pick(request, window, cx));
 
-    click(cx, "entry-0");
+    double_click(cx, "entry-0");
     wait_for_folder(&view, cx, &tree.path().join("Projects")).await;
 
     assert!(answers.try_recv().is_err());

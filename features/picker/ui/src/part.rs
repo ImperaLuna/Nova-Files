@@ -1,4 +1,5 @@
 use std::ffi::{OsStr, OsString};
+use std::mem;
 use std::path::{Path, PathBuf};
 
 use gpui::{
@@ -11,7 +12,9 @@ use nova_files_picker_api::{PickAnswer, PickId, PickKind, PickRequest};
 use nova_files_properties_api::{Event as PropertiesEvent, PropertiesId};
 use nova_files_shell::text::{TextField, TextFieldEvent};
 use nova_files_shell::typed;
-use nova_files_shell::{Click, ClickAnswer, Host, Location, Navigator, Part, SelectionMade, Slots};
+use nova_files_shell::{
+    Click, ClickAnswer, Entries, Host, Location, Navigator, Part, SelectionMade, Slots,
+};
 
 use crate::size::{PICKER, PickerState};
 use crate::{Mode, filter, is_plain_name, names_text};
@@ -36,6 +39,7 @@ pub struct Picking {
     pub(crate) filter_menu: bool,
     pub(crate) quiet: bool,
     pub(crate) naming: bool,
+    pub(crate) enters: bool,
     _name_events: Subscription,
 }
 
@@ -80,16 +84,7 @@ impl PickerPart {
         let name_events = cx.subscribe(&name, |this, _, event, cx| {
             match event {
                 TextFieldEvent::Submitted => this.accept(cx),
-                TextFieldEvent::Cancelled => {
-                    let asking = this
-                        .pick
-                        .as_mut()
-                        .and_then(|pick| pick.conflict.take())
-                        .is_some();
-                    if !asking {
-                        this.cancel(cx);
-                    }
-                }
+                TextFieldEvent::Cancelled => this.step_back(cx),
                 TextFieldEvent::Changed => {
                     if let Some(pick) = &mut this.pick {
                         pick.conflict = None;
@@ -97,6 +92,7 @@ impl PickerPart {
                         pick.jump = None;
                         pick.placed = None;
                         pick.copied = None;
+                        pick.enters = false;
                     }
                 }
             }
@@ -119,6 +115,7 @@ impl PickerPart {
             filter_menu: false,
             quiet: false,
             naming: false,
+            enters: false,
             _name_events: name_events,
         });
         cx.notify();
@@ -198,9 +195,8 @@ impl PickerPart {
             return Clicked::Nothing;
         };
         match (kind, pick.mode, only) {
-            (EntryKind::Folder, Mode::Folders, true) if double => Clicked::Open,
-            (EntryKind::Folder, Mode::Folders, _) => Clicked::Select,
-            (EntryKind::Folder, _, true) => Clicked::Open,
+            (EntryKind::Folder, _, true) if double => Clicked::Open,
+            (EntryKind::Folder, Mode::Folders, _) | (EntryKind::Folder, _, true) => Clicked::Select,
             (EntryKind::Folder, _, false) | (EntryKind::File, Mode::Folders, _) => Clicked::Nothing,
             (EntryKind::File, Mode::Files, true) if double => Clicked::Pick,
             (EntryKind::File, Mode::Files | Mode::Save, _) => Clicked::Select,
@@ -226,6 +222,18 @@ impl PickerPart {
                 })
         };
         path.is_some_and(|path| self.answer_all(vec![path], cx))
+    }
+
+    fn step_back(&mut self, cx: &mut Context<Self>) {
+        let Some(pick) = &mut self.pick else { return };
+        if mem::take(&mut pick.filter_menu) || pick.conflict.take().is_some() {
+            return;
+        }
+        if self.host.entries.read(cx).searching() {
+            self.host.entries.update(cx, Entries::take_back);
+        } else {
+            self.cancel(cx);
+        }
     }
 
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -275,7 +283,7 @@ impl PickerPart {
         };
         let Some(pick) = &mut self.pick else { return };
         pick.naming = false;
-        if std::mem::take(&mut pick.quiet) || pick.mode == Mode::Folders {
+        if mem::take(&mut pick.quiet) || pick.mode == Mode::Folders {
             return;
         }
         let entries = listing
@@ -288,7 +296,9 @@ impl PickerPart {
             .filter(|entry| entry.kind == EntryKind::File)
             .map(|entry| (entry.id, entry.name.to_string_lossy().into_owned()))
             .collect();
-        if files.is_empty() && !ids.is_empty() {
+        pick.enters = files.is_empty() && !ids.is_empty() && pick.mode == Mode::Save;
+        if pick.enters {
+            cx.notify();
             return;
         }
         let keeps_name = files.is_empty() && {
@@ -310,7 +320,8 @@ impl PickerPart {
     }
 
     fn selectable(&self, entry: &Entry, _: &App) -> bool {
-        self.wanted().is_none_or(|wanted| entry.kind == wanted)
+        self.wanted()
+            .is_none_or(|wanted| entry.kind == wanted && !self.dims(entry))
     }
 
     fn several_slot(&self, _: &App) -> bool {
@@ -341,6 +352,9 @@ impl PickerPart {
         cx: &mut Context<Self>,
     ) -> Option<ClickAnswer> {
         self.pick.as_ref()?;
+        if self.dims(entry) {
+            return Some(ClickAnswer::Done);
+        }
         Some(match self.clicked(entry.kind, click.only, click.double) {
             Clicked::Open => ClickAnswer::Open,
             Clicked::Select => ClickAnswer::Select,

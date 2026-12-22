@@ -64,13 +64,8 @@ fn bar(pick: &Picking, cx: &Context<PickerPart>) -> impl IntoElement {
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx))),
         )
         .child(
-            button(
-                "pick-accept",
-                accept_label(&pick.request).into(),
-                true,
-                &colors,
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.accept(cx))),
+            button("pick-accept", shown_label(pick).into(), true, &colors)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.accept(cx))),
         );
     let question = pick.conflict.as_ref().map(|conflict| {
         let keep_both = format!(
@@ -104,6 +99,14 @@ fn bar(pick: &Picking, cx: &Context<PickerPart>) -> impl IntoElement {
         .bg(colors.window)
         .child(controls)
         .children(question)
+}
+
+fn shown_label(pick: &Picking) -> String {
+    if pick.enters {
+        Mode::Folders.label().to_owned()
+    } else {
+        accept_label(&pick.request)
+    }
 }
 
 fn filter_button(pick: &Picking, cx: &Context<PickerPart>) -> Option<impl IntoElement> {

@@ -21,6 +21,12 @@ impl PickerPart {
             cx.notify();
             return;
         }
+        if pick.enters
+            && let Some(folder) = self.selected_folder(cx)
+        {
+            self.go(folder, cx);
+            return;
+        }
         let text = pick.name.read(cx).text().to_owned();
         let Some(folder) = self.folder_of(cx).filter(|_| !self.shows_found(cx)) else {
             self.accept_on_page(&text, cx);
@@ -61,6 +67,15 @@ impl PickerPart {
             Typed::Name(name) => self.accept_name(&folder, &name, cx),
         }
         cx.notify();
+    }
+
+    fn selected_folder(&self, cx: &Context<Self>) -> Option<PathBuf> {
+        let entries = self.host.entries.read(cx);
+        let listing = entries.listing()?;
+        match entries.selected()[..] {
+            [entry] if entry.kind == EntryKind::Folder => Some(listing.path_of(entry)),
+            _ => None,
+        }
     }
 
     fn shows_found(&self, cx: &Context<Self>) -> bool {
@@ -298,8 +313,14 @@ impl PickerPart {
             return;
         }
         pick.conflict = None;
-        pick.copied = None;
+        let copied = pick.copied.take();
+        let left_behind = pick.mode != Mode::Save
+            && copied.is_some_and(|(_, copied)| copied == pick.name.read(cx).text());
+        if left_behind {
+            pick.name.update(cx, |field, cx| field.set_text("", cx));
+        }
         pick.naming = false;
+        pick.enters = false;
         if let Some(jump) = pick.jump.take().filter(|jump| jump.folder == listing.path) {
             pick.name.update(cx, |field, cx| {
                 field.set_text(&jump.name.to_string_lossy(), cx);

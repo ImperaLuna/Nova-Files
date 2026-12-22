@@ -189,3 +189,40 @@ async fn a_typed_name_that_matches_nothing_picks_nothing_on_its_own(cx: &mut Tes
     cx.simulate_keystrokes("enter");
     assert!(answers.try_recv().is_err());
 }
+
+#[gpui::test]
+async fn escape_leaves_the_search_before_the_picker(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    let (view, cx, answers) = picker(cx, &tree, &tree.path().join("Projects"), FILES).await;
+    cx.simulate_input("deep");
+    view.condition::<WindowEvent>(cx, |view, _| view.entry_names() == ["deep.txt"])
+        .await;
+    cx.simulate_keystrokes("enter");
+    wait_for_name(&view, cx, "deep.txt").await;
+
+    cx.simulate_keystrokes("escape");
+    view.condition::<WindowEvent>(cx, |view, _| !view.searching() && !view.waiting())
+        .await;
+    wait_for_name(&view, cx, "").await;
+    assert!(answers.try_recv().is_err());
+
+    cx.simulate_keystrokes("escape");
+    assert_eq!(answers.try_recv(), Ok(PickAnswer::Cancelled));
+}
+
+#[gpui::test]
+async fn a_click_anywhere_on_a_found_folder_selects_it(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let invoices = tree.path().join("Projects/invoices");
+    fs::create_dir(&invoices).unwrap();
+    let (view, cx, answers) = picker(cx, &tree, tree.path(), FOLDERS).await;
+    cx.simulate_input("invoices");
+    view.condition::<WindowEvent>(cx, |view, _| view.entry_names() == ["invoices"])
+        .await;
+    assert!(cx.debug_bounds("folder-0").is_none());
+    click(cx, "entry-0");
+    click(cx, "pick-accept");
+    assert_eq!(answers.try_recv().ok(), Some(picked(invoices)));
+}
