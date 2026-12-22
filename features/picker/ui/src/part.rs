@@ -39,7 +39,7 @@ pub struct Picking {
     pub(crate) filter_menu: bool,
     pub(crate) quiet: bool,
     pub(crate) naming: bool,
-    pub(crate) enters: bool,
+    pub(crate) enters: Option<PathBuf>,
     _name_events: Subscription,
 }
 
@@ -92,7 +92,7 @@ impl PickerPart {
                         pick.jump = None;
                         pick.placed = None;
                         pick.copied = None;
-                        pick.enters = false;
+                        pick.enters = None;
                     }
                 }
             }
@@ -115,7 +115,7 @@ impl PickerPart {
             filter_menu: false,
             quiet: false,
             naming: false,
-            enters: false,
+            enters: None,
             _name_events: name_events,
         });
         cx.notify();
@@ -296,11 +296,12 @@ impl PickerPart {
             .filter(|entry| entry.kind == EntryKind::File)
             .map(|entry| (entry.id, entry.name.to_string_lossy().into_owned()))
             .collect();
-        pick.enters = files.is_empty() && !ids.is_empty() && pick.mode == Mode::Save;
-        if pick.enters {
+        if files.is_empty() && !ids.is_empty() && pick.mode == Mode::Save {
+            pick.enters = listing.as_ref().and_then(|shown| lone_path(shown, &ids));
             cx.notify();
             return;
         }
+        pick.enters = None;
         let keeps_name = files.is_empty() && {
             let text = pick.name.read(cx).text();
             let copied = pick.copied.take().filter(|(_, copied)| copied == text);
@@ -402,6 +403,11 @@ pub fn entry_at(entries: &[Entry], id: EntryId) -> Option<&Entry> {
     usize::try_from(id.0)
         .ok()
         .and_then(|index| entries.get(index))
+}
+
+fn lone_path(listing: &Listing, ids: &[EntryId]) -> Option<PathBuf> {
+    let [id] = ids else { return None };
+    Some(listing.path_of(entry_at(&listing.entries, *id)?))
 }
 
 impl Part for PickerPart {

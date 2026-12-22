@@ -13,7 +13,7 @@ pub struct ColumnText {
     pub size: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ColumnWidths {
     pub part: Option<Pixels>,
     pub folder: Option<Pixels>,

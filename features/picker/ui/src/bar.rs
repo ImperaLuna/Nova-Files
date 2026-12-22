@@ -102,7 +102,7 @@ fn bar(pick: &Picking, cx: &Context<PickerPart>) -> impl IntoElement {
 }
 
 fn shown_label(pick: &Picking) -> String {
-    if pick.enters {
+    if pick.enters.is_some() {
         Mode::Folders.label().to_owned()
     } else {
         accept_label(&pick.request)

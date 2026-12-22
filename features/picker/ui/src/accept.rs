@@ -21,9 +21,7 @@ impl PickerPart {
             cx.notify();
             return;
         }
-        if pick.enters
-            && let Some(folder) = self.selected_folder(cx)
-        {
+        if let Some(folder) = pick.enters.clone() {
             self.go(folder, cx);
             return;
         }
@@ -67,15 +65,6 @@ impl PickerPart {
             Typed::Name(name) => self.accept_name(&folder, &name, cx),
         }
         cx.notify();
-    }
-
-    fn selected_folder(&self, cx: &Context<Self>) -> Option<PathBuf> {
-        let entries = self.host.entries.read(cx);
-        let listing = entries.listing()?;
-        match entries.selected()[..] {
-            [entry] if entry.kind == EntryKind::Folder => Some(listing.path_of(entry)),
-            _ => None,
-        }
     }
 
     fn shows_found(&self, cx: &Context<Self>) -> bool {
@@ -320,7 +309,7 @@ impl PickerPart {
             pick.name.update(cx, |field, cx| field.set_text("", cx));
         }
         pick.naming = false;
-        pick.enters = false;
+        pick.enters = None;
         if let Some(jump) = pick.jump.take().filter(|jump| jump.folder == listing.path) {
             pick.name.update(cx, |field, cx| {
                 field.set_text(&jump.name.to_string_lossy(), cx);
