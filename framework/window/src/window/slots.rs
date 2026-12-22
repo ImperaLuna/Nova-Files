@@ -422,6 +422,14 @@ impl MainWindow {
         }
     }
 
+    pub(super) fn show_typed(&mut self, path: &Path) {
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            return;
+        };
+        self.select_once(folder.to_path_buf(), name.to_os_string());
+        self.open(folder);
+    }
+
     fn show_in_folder(&mut self, path: &Path) {
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
             return;

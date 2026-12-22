@@ -1,9 +1,11 @@
 use std::ffi::OsStr;
+use std::fs;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use nova_files_api::{EntryId, EntryKind, FileIcon, IconKind};
 use nova_files_disk::ports::Icons;
+use nova_files_test_folder::TestFolder;
 
 use super::*;
 
@@ -37,18 +39,24 @@ impl InnerFolders for OneArchive {
         match path.to_str() {
             Some(KNOWN) => Some(Ok((vec![entry], vec![Details::default()]))),
             Some(BROKEN) => Some(Err(Unreadable::Failed)),
+            _ if path.is_file() => Some(Err(Unreadable::Failed)),
             _ => None,
         }
     }
 }
 
 fn listed(path: &str) -> Event {
+    listed_with(path, Archives::Enter)
+}
+
+fn listed_with(path: &str, archives: Archives) -> Event {
     let (sender, events): (_, Receiver<Event>) = mpsc::channel();
     let icons: Arc<dyn Icons> = Arc::new(Plain);
     let client = Client::new(Arc::new(sender), None, &icons);
     let inner: Arc<dyn InnerFolders> = Arc::new(OneArchive);
     let asked = Shown {
         hidden: HiddenFiles::Shown,
+        archives,
         ..Shown::default()
     };
 
@@ -87,4 +95,23 @@ fn a_path_no_folder_holds_is_listed_from_the_inner_folders_that_know_it() {
             reason: Unreadable::Missing,
         }
     );
+}
+
+#[test]
+fn a_file_that_holds_no_folder_is_not_one() {
+    let folder = TestFolder::new("folder-of-a-file");
+    let file = folder.join("notes.txt");
+    fs::write(&file, "").unwrap();
+    let Event::FolderUnreadable { reason, .. } = listed(file.to_str().unwrap()) else {
+        panic!("expected no listing");
+    };
+    assert_eq!(reason, Unreadable::NotAFolder);
+}
+
+#[test]
+fn nothing_inside_an_archive_is_listed_when_archives_are_skipped() {
+    let Event::FolderUnreadable { reason, .. } = listed_with(KNOWN, Archives::Skip) else {
+        panic!("expected no listing");
+    };
+    assert_eq!(reason, Unreadable::Missing);
 }

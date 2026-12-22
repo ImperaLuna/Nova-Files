@@ -48,6 +48,7 @@ fn list(
         path,
         order,
         filter: String::new(),
+        archives: nova_files_api::Archives::Enter,
     });
     loop {
         match bench.next() {

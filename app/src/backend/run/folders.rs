@@ -18,6 +18,7 @@ pub(super) fn answer(client: &Client, command: Command, setup: &Setup) {
             path,
             order,
             filter,
+            archives,
         } => {
             let hidden = hidden_files(setup, &path);
             let inner: Arc<dyn InnerFolders> = Arc::<Inside>::clone(&setup.inside);
@@ -27,6 +28,7 @@ pub(super) fn answer(client: &Client, command: Command, setup: &Setup) {
                 order,
                 hidden,
                 filter,
+                archives,
             };
             list_folder(client.entries(), (id, path), shown, &inner, sizer);
         }

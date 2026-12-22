@@ -41,8 +41,8 @@ use std::sync::Arc;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString,
-    Subscription, Task, UniformListScrollHandle,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
+    SharedString, Subscription, Task, UniformListScrollHandle,
 };
 use nova_files_api::{
     ClientGone, Command, Connection, Connector, EntryId, Envelope, Event, EventSink, FolderSizes,
@@ -119,6 +119,7 @@ pub struct MainWindow {
     pub(crate) edge: EdgeScroll,
     pub(crate) bar: ScrollBar,
     pub(crate) grip: Option<grip::Held>,
+    pub(crate) row_room: Pixels,
     pub(crate) selected_on_press: Option<(ListingId, EntryId)>,
     pub(crate) selection_before_press: Option<Selection>,
     pub(crate) pressed_text: Option<(ListingId, EntryId)>,
@@ -241,6 +242,7 @@ impl MainWindow {
             edge: EdgeScroll::default(),
             bar: ScrollBar::default(),
             grip: None,
+            row_room: Pixels::MAX,
             selected_on_press: None,
             selection_before_press: None,
             pressed_text: None,

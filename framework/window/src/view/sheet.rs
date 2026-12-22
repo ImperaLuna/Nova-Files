@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, HitboxBehavior, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, ScrollEvent, Stateful,
+    AnyElement, ClickEvent, Context, Div, HitboxBehavior, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement as _, ScrollEvent, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
     transparent_black, uniform_list,
 };
@@ -11,13 +11,14 @@ use nova_files_api::{Entry, EntryId, Listing, ListingId, Order, SortKey};
 
 use super::drop::inside_edge;
 use super::row::{
-    ColumnWidths, Corners, Middle, cells, cursor_ring, detail, drags, entry_icon, entry_name,
-    folder_aim, icon, share_cell,
+    Corners, Middle, cells, cursor_ring, detail, drags, entry_icon, entry_name, folder_aim, icon,
+    share_cell,
 };
 
 use nova_files_shell::{Allow, PageRef, Resizable, ShownColumn};
 
 use crate::assets::Icon;
+use crate::columns::ColumnWidths;
 use crate::marks;
 use crate::theme::{Colors, opacity, radius, size, text};
 use crate::window::{Aim, MainWindow};
@@ -452,8 +453,7 @@ impl MainWindow {
         });
         let folder = self.shows_folders().then(folder_head);
         let widths = self.column_widths(cx);
-        let shown = (part.is_some(), folder.is_some());
-        let grips = self.column_grips(shown, widths, cx);
+        let grips = self.column_grips(widths, cx);
         let marks_shown = self.parts.marks_shown(&self.scene(cx), cx);
         column_heads(
             order,
@@ -465,43 +465,43 @@ impl MainWindow {
         .children(grips)
     }
 
-    fn column_widths(&self, cx: &App) -> ColumnWidths {
+    fn column_widths(&self, cx: &Context<Self>) -> ColumnWidths {
+        self.wanted_widths(cx)
+            .fitted(self.row_room, self.sorted_by())
+    }
+
+    pub(crate) fn sorted_by(&self) -> Option<SortKey> {
+        (!self.searching()).then(|| self.shown_order().key)
+    }
+
+    pub(crate) fn wanted_widths(&self, cx: &Context<Self>) -> ColumnWidths {
+        let has_part = self.parts.column(&self.scene(cx), cx).is_some();
+        let width = |part| self.width_of(part, cx);
         ColumnWidths {
-            part: self.width_of(Resizable::Part, cx),
-            folder: self.width_of(Resizable::Folder, cx),
-            kind: self.width_of(Resizable::Kind, cx),
-            modified: self.width_of(Resizable::Modified, cx),
-            size: self.width_of(Resizable::Size, cx),
+            part: has_part.then(|| width(Resizable::Part)),
+            folder: self.shows_folders().then(|| width(Resizable::Folder)),
+            kind: Some(width(Resizable::Kind)),
+            modified: Some(width(Resizable::Modified)),
+            size: Some(width(Resizable::Size)),
         }
     }
 
-    fn column_grips(
-        &self,
-        (part, folder): (bool, bool),
-        widths: ColumnWidths,
-        cx: &Context<Self>,
-    ) -> Vec<Stateful<Div>> {
+    fn column_grips(&self, widths: ColumnWidths, cx: &Context<Self>) -> Vec<Stateful<Div>> {
         let half = (size::COLUMN_GAP - size::GRIP_REACH) * GRIP_CENTRE;
-        let size_left = size::ROW_PAD + widths.size + half;
-        let modified_left = size_left + size::COLUMN_GAP + widths.modified;
-        let kind_left = modified_left + size::COLUMN_GAP + widths.kind;
-        let mut grips = vec![
-            self.grip(Resizable::Size, cx).right(size_left),
-            self.grip(Resizable::Modified, cx).right(modified_left),
-            self.grip(Resizable::Kind, cx).right(kind_left),
-        ];
-        let mut left = kind_left;
-        let middle = [
-            (folder, Resizable::Folder, widths.folder),
-            (part, Resizable::Part, widths.part),
-        ];
-        for (shown, column, width) in middle {
-            if shown {
-                left += size::COLUMN_GAP + width;
-                grips.push(self.grip(column, cx).right(left));
-            }
-        }
-        grips
+        let mut left = size::ROW_PAD + half - size::COLUMN_GAP;
+        [
+            (Resizable::Size, widths.size),
+            (Resizable::Modified, widths.modified),
+            (Resizable::Kind, widths.kind),
+            (Resizable::Folder, widths.folder),
+            (Resizable::Part, widths.part),
+        ]
+        .into_iter()
+        .filter_map(|(column, width)| {
+            left += size::COLUMN_GAP + width?;
+            Some(self.grip(column, cx).right(left))
+        })
+        .collect()
     }
 }
 

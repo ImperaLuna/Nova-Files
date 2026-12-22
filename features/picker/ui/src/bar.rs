@@ -23,11 +23,12 @@ impl PickerPart {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let pick = self.pick.as_ref()?;
-        Some(bar(pick, cx).into_any_element())
+        let enters = self.entering(cx).is_some();
+        Some(bar(pick, enters, cx).into_any_element())
     }
 }
 
-fn bar(pick: &Picking, cx: &Context<PickerPart>) -> impl IntoElement {
+fn bar(pick: &Picking, enters: bool, cx: &Context<PickerPart>) -> impl IntoElement {
     let colors = Colors::of(cx);
     let name = div()
         .debug_selector(|| "pick-name".to_owned())
@@ -66,7 +67,7 @@ fn bar(pick: &Picking, cx: &Context<PickerPart>) -> impl IntoElement {
         .child(
             button(
                 "pick-accept",
-                accept_label(&pick.request).into(),
+                shown_label(pick, enters).into(),
                 true,
                 &colors,
             )
@@ -104,6 +105,14 @@ fn bar(pick: &Picking, cx: &Context<PickerPart>) -> impl IntoElement {
         .bg(colors.window)
         .child(controls)
         .children(question)
+}
+
+fn shown_label(pick: &Picking, enters: bool) -> String {
+    if enters {
+        Mode::Folders.label().to_owned()
+    } else {
+        accept_label(&pick.request)
+    }
 }
 
 fn filter_button(pick: &Picking, cx: &Context<PickerPart>) -> Option<impl IntoElement> {
@@ -199,6 +208,7 @@ fn menu_item(pick: &Picking, filter: Option<usize>, cx: &Context<PickerPart>) ->
                 pick.filter = filter;
                 pick.filter_menu = false;
             }
+            this.drop_greyed(cx);
             cx.notify();
         }))
         .child(label(&pick.request, filter))

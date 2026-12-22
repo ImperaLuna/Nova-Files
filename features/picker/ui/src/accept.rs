@@ -21,6 +21,10 @@ impl PickerPart {
             cx.notify();
             return;
         }
+        if let Some(folder) = self.entering(cx) {
+            self.go(folder, cx);
+            return;
+        }
         let text = pick.name.read(cx).text().to_owned();
         let Some(folder) = self.folder_of(cx).filter(|_| !self.shows_found(cx)) else {
             self.accept_on_page(&text, cx);
@@ -284,7 +288,10 @@ impl PickerPart {
         cx: &mut Context<Self>,
     ) {
         let Some(pick) = &mut self.pick else { return };
-        if reordered {
+        let before = pick.folder.replace(listing.path.clone());
+        let stayed =
+            before.as_ref() == Some(&listing.path) && pick.jump.is_none() && pick.recheck.is_none();
+        if reordered || stayed {
             let text = pick.name.read(cx).text();
             let unchanged = pick
                 .copied
@@ -298,13 +305,26 @@ impl PickerPart {
             return;
         }
         pick.conflict = None;
-        pick.copied = None;
+        let copied = pick.copied.take();
+        let left_behind = pick.mode != Mode::Save
+            && copied.is_some_and(|(_, copied)| copied == pick.name.read(cx).text());
+        if left_behind {
+            pick.name.update(cx, |field, cx| field.set_text("", cx));
+        }
         pick.naming = false;
+        pick.enters = None;
         if let Some(jump) = pick.jump.take().filter(|jump| jump.folder == listing.path) {
             pick.name.update(cx, |field, cx| {
                 field.set_text(&jump.name.to_string_lossy(), cx);
             });
-            pick.placed = Some(jump.name).filter(|name| !name.is_empty());
+            pick.placed = Some(jump.name.clone()).filter(|name| !name.is_empty());
+            let landed_on = Some(jump.name)
+                .filter(|name| !name.is_empty() && pick.mode != Mode::Folders)
+                .into_iter()
+                .collect();
+            self.host
+                .entries
+                .update(cx, |entries, cx| entries.select(landed_on, cx));
         }
         if let Some(recheck) = pick
             .recheck

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::thread;
 
 use nova_files_api::{
-    Details, Entry, Event, HiddenFiles, Listing, ListingId, Order, SortKey, Unreadable,
+    Archives, Details, Entry, Event, HiddenFiles, Listing, ListingId, Order, SortKey, Unreadable,
 };
 
 use crate::client::{Client, ListingJob};
@@ -24,6 +24,7 @@ pub struct Shown {
     pub order: Order,
     pub hidden: HiddenFiles,
     pub filter: String,
+    pub archives: Archives,
 }
 
 pub fn list_folder(
@@ -37,6 +38,7 @@ pub fn list_folder(
         order,
         hidden,
         filter,
+        archives,
     } = shown;
     let job = client.start_listing(id);
     let job_path = path.clone();
@@ -49,8 +51,8 @@ pub fn list_folder(
             let entries = match list::read_folder(&job_path, cancelled) {
                 Ok(entries) => list::keep_named(list::keep_shown(entries, hidden), &filter),
                 Err(Stopped::Unreadable(reason)) => {
-                    let elsewhere = matches!(reason, Unreadable::NotAFolder | Unreadable::Missing)
-                        .then(|| inner.list(&job_path, order, hidden))
+                    let elsewhere = (archives == Archives::Enter)
+                        .then(|| listed_inside(&inner, (&job_path, reason), order, hidden))
                         .flatten()
                         .map(|listed| list::keep_named_known(listed, &filter))
                         .and_then(|listed| {
@@ -91,6 +93,25 @@ pub fn list_folder(
             })
             .ok();
     }
+}
+
+fn listed_inside(
+    inner: &Arc<dyn InnerFolders>,
+    (path, reason): (&Path, Unreadable),
+    order: Order,
+    hidden: HiddenFiles,
+) -> Option<Inner> {
+    if !matches!(reason, Unreadable::NotAFolder | Unreadable::Missing) {
+        return None;
+    }
+    let listed = inner.list(path, order, hidden)?;
+    Some(listed.map_err(|inner_reason| {
+        if path.is_file() {
+            Unreadable::NotAFolder
+        } else {
+            inner_reason
+        }
+    }))
 }
 
 fn send_inner(job: &ListingJob, (id, path): (ListingId, PathBuf), listed: Inner) {

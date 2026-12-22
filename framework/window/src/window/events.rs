@@ -3,13 +3,14 @@ use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{Context, UniformListScrollHandle};
+use gpui::{App, Context, UniformListScrollHandle};
 use nova_files_api::{Event, FolderSizes, HiddenFiles, Listing, ListingId, Unreadable};
-use nova_files_shell::{KnownFolders, Published, ThumbnailsShown};
+use nova_files_shell::{Entries, KnownFolders, Published, ThumbnailsShown};
 
 use super::{CoreStatus, MainWindow, WindowEvent};
 use crate::island;
 use crate::jump::TypeJump;
+use crate::selection::{Selection, entry_at};
 use nova_files_shell::Location;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +43,11 @@ impl MainWindow {
         self.history.arrived(&arrived);
         let reordered = same_folder && self.shown_order != self.asked_order;
         self.shown_order = self.asked_order;
-        let shown = self.shown_selection(&listing);
+        let shows_here = self.picker() && self.shows_in(&listing.path);
+        let shown = self
+            .shown_selection(&listing)
+            .filter(|shown| self.may_select(shown, &listing, cx));
+        let picks_shown = shown.is_some() && self.picker();
         let first = self.first_match(&listing);
         let wanted = shown.or(first);
         let listing_path = listing.path.clone();
@@ -51,7 +56,7 @@ impl MainWindow {
         self.search.reveal = None;
         let place = if same_folder { Place::Kept } else { Place::Top };
         self.listing_replaced(listing, place);
-        if !reordered && self.picker() {
+        if self.picker() && !picks_shown && (shows_here || !same_folder) {
             self.selection = None;
         }
         self.path_bar
@@ -62,8 +67,19 @@ impl MainWindow {
             self.scroll_to_entry(cursor, cx);
         }
         self.tell_parts_listed(reordered, cx);
+        if shows_here {
+            self.host.entries.update(cx, Entries::selection_made);
+        }
         cx.emit(WindowEvent::Opened(listing_path));
         cx.notify();
+    }
+
+    fn may_select(&self, shown: &Selection, listing: &Listing, cx: &App) -> bool {
+        shown
+            .ids()
+            .iter()
+            .filter_map(|&id| entry_at(&listing.entries, id))
+            .all(|entry| self.parts.selectable(entry, cx))
     }
 
     pub(super) fn place_on_screen_now(&self) -> Option<Location> {
@@ -201,6 +217,13 @@ impl MainWindow {
             .clone()
             .unwrap_or_else(|| Location::from(path.as_path()));
         self.history.refused(&refused);
+        if reason == Unreadable::NotAFolder && self.path_bar.read(cx).waits_for(id) {
+            self.show_typed(&path);
+            let asked = self.asked;
+            self.path_bar.update(cx, |bar, cx| bar.going(asked, cx));
+            cx.notify();
+            return;
+        }
         match &self.listing {
             None => {
                 if self.history.here().is_none()

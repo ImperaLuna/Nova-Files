@@ -1,4 +1,5 @@
 use std::ffi::{OsStr, OsString};
+use std::mem;
 use std::path::{Path, PathBuf};
 
 use gpui::{
@@ -36,6 +37,8 @@ pub struct Picking {
     pub(crate) filter_menu: bool,
     pub(crate) quiet: bool,
     pub(crate) naming: bool,
+    pub(crate) enters: Option<PathBuf>,
+    pub(crate) folder: Option<PathBuf>,
     _name_events: Subscription,
 }
 
@@ -80,16 +83,7 @@ impl PickerPart {
         let name_events = cx.subscribe(&name, |this, _, event, cx| {
             match event {
                 TextFieldEvent::Submitted => this.accept(cx),
-                TextFieldEvent::Cancelled => {
-                    let asking = this
-                        .pick
-                        .as_mut()
-                        .and_then(|pick| pick.conflict.take())
-                        .is_some();
-                    if !asking {
-                        this.cancel(cx);
-                    }
-                }
+                TextFieldEvent::Cancelled => this.step_back(cx),
                 TextFieldEvent::Changed => {
                     if let Some(pick) = &mut this.pick {
                         pick.conflict = None;
@@ -97,6 +91,7 @@ impl PickerPart {
                         pick.jump = None;
                         pick.placed = None;
                         pick.copied = None;
+                        pick.enters = None;
                     }
                 }
             }
@@ -119,6 +114,8 @@ impl PickerPart {
             filter_menu: false,
             quiet: false,
             naming: false,
+            enters: None,
+            folder: self.folder_of(cx),
             _name_events: name_events,
         });
         cx.notify();
@@ -198,9 +195,8 @@ impl PickerPart {
             return Clicked::Nothing;
         };
         match (kind, pick.mode, only) {
-            (EntryKind::Folder, Mode::Folders, true) if double => Clicked::Open,
-            (EntryKind::Folder, Mode::Folders, _) => Clicked::Select,
-            (EntryKind::Folder, _, true) => Clicked::Open,
+            (EntryKind::Folder, _, true) if double => Clicked::Open,
+            (EntryKind::Folder, Mode::Folders, _) | (EntryKind::Folder, _, true) => Clicked::Select,
             (EntryKind::Folder, _, false) | (EntryKind::File, Mode::Folders, _) => Clicked::Nothing,
             (EntryKind::File, Mode::Files, true) if double => Clicked::Pick,
             (EntryKind::File, Mode::Files | Mode::Save, _) => Clicked::Select,
@@ -228,6 +224,21 @@ impl PickerPart {
         path.is_some_and(|path| self.answer_all(vec![path], cx))
     }
 
+    fn step_back(&mut self, cx: &mut Context<Self>) {
+        let Some(pick) = &mut self.pick else { return };
+        if mem::take(&mut pick.filter_menu) || pick.conflict.take().is_some() {
+            return;
+        }
+        if self.host.entries.read(cx).searching() {
+            self.host.entries.update(cx, |entries, cx| {
+                entries.over_left(cx);
+                entries.take_back(cx);
+            });
+        } else {
+            self.cancel(cx);
+        }
+    }
+
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         drop(self.pick.take());
         self.host.nav.update(cx, Navigator::close);
@@ -247,6 +258,25 @@ impl PickerPart {
             .answer(PickAnswer::Picked { paths, filter });
         self.host.nav.update(cx, Navigator::close);
         true
+    }
+
+    pub(crate) fn entering(&self, cx: &App) -> Option<PathBuf> {
+        let wanted = self.pick.as_ref()?.enters.as_ref()?;
+        let entries = self.host.entries.read(cx);
+        let selected = lone_path(entries.listing()?, entries.selected_ids())?;
+        (selected == *wanted).then_some(selected)
+    }
+
+    pub(crate) fn drop_greyed(&self, cx: &mut Context<Self>) {
+        let greyed = {
+            let entries = self.host.entries.read(cx);
+            entries.selected().iter().any(|entry| self.dims(entry))
+        };
+        if greyed {
+            self.host
+                .entries
+                .update(cx, |entries, cx| entries.select(Vec::new(), cx));
+        }
     }
 
     pub(crate) fn waiting(&self, cx: &App) -> bool {
@@ -275,7 +305,7 @@ impl PickerPart {
         };
         let Some(pick) = &mut self.pick else { return };
         pick.naming = false;
-        if std::mem::take(&mut pick.quiet) || pick.mode == Mode::Folders {
+        if mem::take(&mut pick.quiet) || pick.mode == Mode::Folders {
             return;
         }
         let entries = listing
@@ -288,9 +318,15 @@ impl PickerPart {
             .filter(|entry| entry.kind == EntryKind::File)
             .map(|entry| (entry.id, entry.name.to_string_lossy().into_owned()))
             .collect();
-        if files.is_empty() && !ids.is_empty() {
+        pick.conflict = None;
+        pick.recheck = None;
+        pick.jump = None;
+        if files.is_empty() && !ids.is_empty() && pick.mode == Mode::Save {
+            pick.enters = listing.as_ref().and_then(|shown| lone_path(shown, &ids));
+            cx.notify();
             return;
         }
+        pick.enters = None;
         let keeps_name = files.is_empty() && {
             let text = pick.name.read(cx).text();
             let copied = pick.copied.take().filter(|(_, copied)| copied == text);
@@ -303,14 +339,12 @@ impl PickerPart {
             pick.copied =
                 (!files.is_empty()).then(|| (files.into_iter().map(|(id, _)| id).collect(), text));
         }
-        pick.conflict = None;
-        pick.recheck = None;
-        pick.jump = None;
         cx.notify();
     }
 
     fn selectable(&self, entry: &Entry, _: &App) -> bool {
-        self.wanted().is_none_or(|wanted| entry.kind == wanted)
+        self.wanted()
+            .is_none_or(|wanted| entry.kind == wanted && !self.dims(entry))
     }
 
     fn several_slot(&self, _: &App) -> bool {
@@ -341,6 +375,9 @@ impl PickerPart {
         cx: &mut Context<Self>,
     ) -> Option<ClickAnswer> {
         self.pick.as_ref()?;
+        if self.dims(entry) {
+            return Some(ClickAnswer::Done);
+        }
         Some(match self.clicked(entry.kind, click.only, click.double) {
             Clicked::Open => ClickAnswer::Open,
             Clicked::Select => ClickAnswer::Select,
@@ -388,6 +425,11 @@ pub fn entry_at(entries: &[Entry], id: EntryId) -> Option<&Entry> {
     usize::try_from(id.0)
         .ok()
         .and_then(|index| entries.get(index))
+}
+
+fn lone_path(listing: &Listing, ids: &[EntryId]) -> Option<PathBuf> {
+    let [id] = ids else { return None };
+    Some(listing.path_of(entry_at(&listing.entries, *id)?))
 }
 
 impl Part for PickerPart {

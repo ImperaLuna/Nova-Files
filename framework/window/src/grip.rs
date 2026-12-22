@@ -3,6 +3,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Stateful,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
+use nova_files_api::SortKey;
 use nova_files_shell::{Published, Resizable, Widths};
 
 use crate::theme::{Colors, size, space};
@@ -31,6 +32,15 @@ const fn bounds(part: Resizable) -> (Pixels, Pixels) {
 
 const fn grows_rightward(part: Resizable) -> bool {
     matches!(part, Resizable::Sidebar)
+}
+
+const fn sort_key(part: Resizable) -> Option<SortKey> {
+    match part {
+        Resizable::Kind => Some(SortKey::Kind),
+        Resizable::Modified => Some(SortKey::Modified),
+        Resizable::Size => Some(SortKey::Size),
+        Resizable::Sidebar | Resizable::Part | Resizable::Folder => None,
+    }
 }
 
 pub fn kept_width(part: Resizable, cx: &App) -> Option<Pixels> {
@@ -71,6 +81,12 @@ impl MainWindow {
     }
 
     pub(crate) fn grip_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(part) = self.grip.map(|held| held.part) else {
+            return;
+        };
+        let spare = self
+            .wanted_widths(cx)
+            .spare(sort_key(part), self.row_room, self.sorted_by());
         let Some(held) = &mut self.grip else { return };
         let moved = event.position.x - held.from;
         let grown = if grows_rightward(held.part) {
@@ -79,6 +95,10 @@ impl MainWindow {
             -moved
         };
         let (narrowest, widest) = bounds(held.part);
+        let widest = match held.part {
+            Resizable::Sidebar => widest,
+            _ => widest.min(held.width + spare).max(held.start),
+        };
         held.width = (held.start + grown).clamp(narrowest, widest).round();
         cx.notify();
     }

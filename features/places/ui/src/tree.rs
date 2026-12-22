@@ -83,6 +83,7 @@ impl TreePart {
             path: path.clone(),
             order: Order::default(),
             filter: String::new(),
+            archives: nova_files_api::Archives::Enter,
         });
         if sent.is_ok() {
             self.asked = Some((id, path));

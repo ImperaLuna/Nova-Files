@@ -51,6 +51,7 @@ impl Part for Piler {
                 path: PILE.into(),
                 order,
                 filter: String::new(),
+                archives: nova_files_api::Archives::Enter,
             })
         });
         slots.listing_page::<Found>(|_, id: ListingId, order: Order| {
@@ -59,6 +60,7 @@ impl Part for Piler {
                 path: PILE.into(),
                 order,
                 filter: String::new(),
+                archives: nova_files_api::Archives::Enter,
             })
         });
     }

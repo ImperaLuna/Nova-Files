@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui::{ClickEvent, Context, KeyDownEvent, Modifiers, Window};
+use gpui::{App, ClickEvent, Context, KeyDownEvent, Modifiers, Window};
 use nova_files_api::{Entry, EntryId, EntryKind, Listing, ListingId};
 use nova_files_shell::actions::RenameSelected;
 use nova_files_shell::{self as shell, ClickAnswer, Entries};
@@ -97,7 +97,7 @@ impl MainWindow {
         let plain = !held.control && !held.shift;
         let double = plain && event.click_count() == DOUBLE_CLICK;
         self.slow_rename = None;
-        if plain && event.click_count() == 1 && self.clicked_again(at, event) {
+        if plain && event.click_count() == 1 && self.clicked_again(at, event) && !self.picker() {
             self.rename_after_a_wait(window, cx);
             return;
         }
@@ -202,9 +202,11 @@ impl MainWindow {
         else {
             return;
         };
+        let greyed = self.dims_id(EntryId(to), cx);
         self.reselect(
             |before, picks| {
                 Some(match reach {
+                    Reach::Only if greyed => Selection::ringed(None, listing, EntryId(to)),
                     Reach::Ring => Selection::ringed(before, listing, EntryId(to)),
                     Reach::Only | Reach::Extend => Selection::moved(
                         before,
@@ -290,7 +292,14 @@ impl MainWindow {
         );
     }
 
+    fn dims_id(&self, id: EntryId, cx: &App) -> bool {
+        usize::try_from(id.0).is_ok_and(|index| self.dims(index, cx))
+    }
+
     pub(crate) fn toggle_cursor(&mut self, cx: &mut Context<Self>) {
+        if self.cursor().is_some_and(|index| self.dims(index, cx)) {
+            return;
+        }
         self.reselect(
             |before, _| {
                 before.map(|mut selection| {

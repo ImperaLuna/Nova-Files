@@ -49,12 +49,31 @@ async fn the_first_type_dims_the_files_it_leaves_out(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, MainWindow::pick_filter), Some(0));
     assert_eq!(dimmed(&view, cx, 4), [3]);
 
-    click(cx, "entry-3");
-    click(cx, "pick-accept");
+    double_click(cx, "entry-3");
+    assert_eq!(view.read_with(cx, |view, _| view.selection()), None);
+    assert!(answers.try_recv().is_err());
+
+    double_click(cx, "entry-2");
     assert_eq!(
         answers.try_recv(),
-        Ok(picked_with(tree.path().join("report.pdf"), Some(0)))
+        Ok(picked_with(tree.path().join("notes.txt"), Some(0)))
     );
+}
+
+#[gpui::test]
+async fn escape_closes_the_menu_and_leaves_the_picker_open(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let (_view, cx, answers) = picker_with(cx, &tree, tree.path(), FILES, text_and_pdfs).await;
+    click(cx, "pick-filter");
+    assert!(shown(cx, "pick-filter-all"));
+
+    cx.simulate_keystrokes("escape");
+    assert!(!shown(cx, "pick-filter-all"));
+    assert!(answers.try_recv().is_err());
+
+    cx.simulate_keystrokes("escape");
+    assert_eq!(answers.try_recv(), Ok(PickAnswer::Cancelled));
 }
 
 #[gpui::test]
@@ -189,4 +208,34 @@ async fn many_types_scroll_inside_the_window(cx: &mut TestAppContext) {
     let menu = cx.debug_bounds("pick-filter-menu").unwrap();
     assert!(menu.top() >= gpui::Pixels::ZERO, "{menu:?}");
     assert!(menu.bottom() <= height, "{menu:?} past {height:?}");
+}
+
+#[gpui::test]
+async fn the_arrows_land_on_a_greyed_file_without_picking_it(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    fs::write(tree.path().join("report.pdf"), "").unwrap();
+    cx.update(nova_files_window::bind_window_keys);
+    let (view, cx, answers) = picker_with(cx, &tree, tree.path(), FILES, text_and_pdfs).await;
+    cx.simulate_keystrokes("down down down");
+    assert_eq!(name(&view, cx).as_deref(), Some("notes.txt"));
+    cx.simulate_keystrokes("down");
+    assert_eq!(name(&view, cx).as_deref(), Some(""));
+    cx.simulate_keystrokes("enter");
+    assert!(answers.try_recv().is_err());
+}
+
+#[gpui::test]
+async fn a_new_type_lets_go_of_a_file_it_greys(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    fs::write(tree.path().join("report.pdf"), "").unwrap();
+    let (view, cx, answers) = picker_with(cx, &tree, tree.path(), FILES, text_and_pdfs).await;
+    click(cx, "entry-2");
+    click(cx, "pick-filter");
+    click(cx, "pick-filter-1");
+    cx.run_until_parked();
+    assert_eq!(name(&view, cx).as_deref(), Some(""));
+    click(cx, "pick-accept");
+    assert!(answers.try_recv().is_err());
 }

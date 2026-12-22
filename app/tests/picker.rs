@@ -5,6 +5,7 @@
 )]
 
 mod common;
+mod pick_clicks;
 mod pick_filter;
 mod pick_keys;
 mod pick_names;

@@ -14,6 +14,16 @@ use crate::thumbnail_size::ThumbnailSize;
 /// rows. The core leaves out any past it.
 pub const MAX_ROWS: u32 = 512;
 
+/// Whether a listing looks inside archives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Archives {
+    /// An archive lists as the folder it holds.
+    #[default]
+    Enter,
+    /// An archive is a file like any other.
+    Skip,
+}
+
 /// A request from a client to the core.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -27,11 +37,14 @@ pub enum Command {
     /// are listed only while the [`crate::HiddenFiles`] setting shows them,
     /// and only entries whose names hold every word of `filter` are listed
     /// (see [`crate::holds_every_word`]); an empty `filter` lists them all.
+    /// `archives` says whether an archive at `path`, or a folder inside
+    /// one, is listed too.
     ListFolder {
         id: ListingId,
         path: PathBuf,
         order: Order,
         filter: String,
+        archives: Archives,
     },
     /// The entries of listing `id` the client shows or is about to show:
     /// `count` entries from `first`. The core reads the details of those it

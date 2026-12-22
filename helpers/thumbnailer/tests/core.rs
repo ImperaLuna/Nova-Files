@@ -77,6 +77,7 @@ fn first_thumbnail(client: &Client, folder: &Path, size: ThumbnailSize) -> (Entr
             path: folder.to_owned(),
             order: Order::default(),
             filter: String::new(),
+            archives: nova_files_api::Archives::Enter,
         })
         .unwrap();
     loop {
@@ -232,6 +233,7 @@ fn a_refused_folder_leaves_the_shown_one_its_thumbnails() {
             path: temp.join("missing"),
             order: Order::default(),
             filter: String::new(),
+            archives: nova_files_api::Archives::Enter,
         })
         .unwrap();
     loop {
@@ -283,6 +285,7 @@ fn thumbnailed_entries(
             path: folder.to_owned(),
             order: Order::default(),
             filter: String::new(),
+            archives: nova_files_api::Archives::Enter,
         })
         .unwrap();
     let mut entries = Vec::new();

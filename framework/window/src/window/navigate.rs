@@ -1,7 +1,9 @@
 use std::path::{Component, Path, PathBuf};
 
 use gpui::Context;
-use nova_files_api::{Command, EntryId, EntryKind, Envelope, ListingId, Message, Order, SortKey};
+use nova_files_api::{
+    Archives, Command, EntryId, EntryKind, Envelope, ListingId, Message, Order, SortKey,
+};
 
 use super::{MainWindow, Went};
 use nova_files_shell::Location;
@@ -72,11 +74,17 @@ impl MainWindow {
         let path = tidy(folder);
         let place = Location::Folder(path.clone());
         let filter = self.filter().text.clone();
+        let archives = if self.picker() {
+            Archives::Skip
+        } else {
+            Archives::Enter
+        };
         self.ask_listing(place, |id, order| Command::ListFolder {
             id,
             path,
             order,
             filter,
+            archives,
         })
     }
 
