@@ -470,7 +470,17 @@ impl PreviewPart {
                 .position(|entry| same_folder && entry.name == name)?;
             Some((listing.id, EntryId(u32::try_from(index).ok()?)))
         });
+        let plays = self.shown_media().is_some();
         match (found, self.looks.open.take()) {
+            (Some((listing, entry)), Some(open)) if plays => {
+                self.looks.open = Some(QuickLook {
+                    listing,
+                    entry,
+                    shown: open.shown.map(|shown| moved(shown, open.entry, entry)),
+                    ..open
+                });
+                cx.notify();
+            }
             (Some((listing, entry)), Some(open)) => {
                 let shown = open.shown.map(|shown| moved(shown, open.entry, entry));
                 self.show_entry(listing, entry, shown, cx);

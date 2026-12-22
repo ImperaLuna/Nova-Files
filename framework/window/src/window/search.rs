@@ -89,7 +89,7 @@ impl MainWindow {
             .map(|connection| connection.send_envelope(ask));
         if matches!(sent, Some(Ok(()))) {
             if !self.searching() {
-                self.search.from_has_folders = self.asked.is_none() && self.has_folders();
+                self.search.from_has_folders = !self.waiting() && self.has_folders();
             }
             self.asked = None;
             self.search.asked = Some(id);

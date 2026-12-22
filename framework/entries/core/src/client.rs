@@ -1,6 +1,7 @@
 use std::mem;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use nova_files_api::{
     ClientGone, Details, EntryId, Event, EventSink, Listing, ListingId, Message, ThumbnailSize,
@@ -130,8 +131,11 @@ impl ListingJob {
         self.current.load(Ordering::SeqCst) != self.id.0
     }
 
-    pub fn tell_when_changed(&self, watch: &FolderWatch) {
+    pub fn tell_when_changed(&self, watch: &FolderWatch, rest: Duration) {
         let Some(stop) = &self.stop else { return };
+        if stop.stopped_within(rest) {
+            return;
+        }
         match watch.changed(stop) {
             Ok(true) => self.answer(Event::FolderChanged(self.id)),
             Ok(false) => {}

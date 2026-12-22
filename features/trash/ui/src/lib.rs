@@ -159,10 +159,7 @@ impl TrashPart {
                 }
             }
             Event::FolderListed(listing) if self.folder.as_deref() == Some(&listing.path) => {
-                let scene = self.host.scene(cx);
-                if !self.shown(&scene) {
-                    self.ask_list();
-                }
+                self.ask_list();
             }
             _ => {}
         }

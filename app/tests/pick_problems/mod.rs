@@ -111,6 +111,27 @@ async fn a_folder_that_cant_be_read_says_so(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn a_problem_stays_while_the_folder_is_read_again(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let closed = tree.path().join("A closed folder");
+    made_with_mode(&closed, NO_ACCESS);
+    let (view, cx, _answers) = picker(cx, &tree, tree.path(), FILES).await;
+    let count = view.read_with(cx, |view, _| view.entry_names().len());
+    click(cx, "entry-2");
+    cx.run_until_parked();
+    assert!(name(&view, cx).is_some_and(|name| !name.is_empty()));
+    double_click(cx, "entry-0");
+    fails_with(&view, cx, Problem::CantOpen).await;
+
+    fs::write(tree.path().join("one more.txt"), "").unwrap();
+    view.condition::<WindowEvent>(cx, move |view, _| view.entry_names().len() > count)
+        .await;
+    assert!(problem_shows(cx));
+    made_with_mode(&closed, OPEN_AGAIN);
+}
+
+#[gpui::test]
 async fn a_folder_that_is_a_link_takes_a_save(cx: &mut TestAppContext) {
     let _watchdog = Watchdog::start();
     let tree = picker_tree();

@@ -4,6 +4,8 @@ mod folder_look;
 mod peeks;
 mod shown;
 
+use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -30,6 +32,7 @@ pub struct ThumbnailsPart {
     shown: ShownThumbnails,
     peeks: ShownPeeks,
     listing: Option<ListingId>,
+    before: Option<Listing>,
     wanted: Range<usize>,
     side: u32,
     hidden: bool,
@@ -177,8 +180,34 @@ impl ThumbnailsPart {
     }
 
     fn listed(&mut self, listing: &Listing, _: bool, cx: &mut Context<Self>) {
-        self.forget(cx);
+        let before = self.before.replace(listing.clone());
+        match before.and_then(|before| self.rows_moved(&before, listing)) {
+            Some(moved) => {
+                self.wanted = 0..0;
+                release(self.shown.move_rows(&moved), cx);
+                release(self.peeks.move_rows(&moved), cx);
+            }
+            None => self.forget(cx),
+        }
         self.listing = Some(listing.id);
+    }
+
+    fn rows_moved(&self, before: &Listing, now: &Listing) -> Option<HashMap<usize, usize>> {
+        let same_folder = before.path == now.path && self.listing == Some(before.id);
+        if !same_folder || before.folders.is_some() || now.folders.is_some() {
+            return None;
+        }
+        let held: HashMap<&OsStr, usize> = self
+            .shown
+            .rows()
+            .chain(self.peeks.rows())
+            .filter_map(|row| Some((before.entries.get(row)?.name.as_os_str(), row)))
+            .collect();
+        let rows = now.entries.iter().enumerate();
+        Some(
+            rows.filter_map(|(row, entry)| Some((*held.get(entry.name.as_os_str())?, row)))
+                .collect(),
+        )
     }
 
     fn forget(&mut self, cx: &mut App) {
@@ -270,6 +299,7 @@ impl Part for ThumbnailsPart {
             shown: ShownThumbnails::default(),
             peeks: ShownPeeks::default(),
             listing: None,
+            before: None,
             wanted: 0..0,
             side,
             hidden,

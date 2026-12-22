@@ -1,7 +1,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use gpui::Context;
+use gpui::{App, Context};
 use nova_files_api::{EntryId, EntryKind, Listing};
 use nova_files_shell::typed::{self, Typed};
 
@@ -288,6 +288,14 @@ impl PickerPart {
         }
     }
 
+    fn keep_problem(&mut self, problem: Option<Problem>, name: &str, cx: &App) {
+        if let Some(pick) = &mut self.pick
+            && pick.name.read(cx).text() == name
+        {
+            pick.problem = problem;
+        }
+    }
+
     pub(crate) fn folder_opened(
         &mut self,
         listing: &Listing,
@@ -313,14 +321,19 @@ impl PickerPart {
                 .as_ref()
                 .is_some_and(|(_, copied)| copied == text);
             if unchanged {
+                let problem = pick.problem;
+                let text = text.to_owned();
                 self.selection_changed(cx);
+                self.keep_problem(problem, &text, cx);
             } else {
                 pick.copied = None;
             }
             return;
         }
         pick.conflict = None;
-        pick.problem = None;
+        if !same_folder {
+            pick.problem = None;
+        }
         let copied = pick.copied.take();
         let left_behind = pick.mode != Mode::Save
             && copied.is_some_and(|(_, copied)| copied == pick.name.read(cx).text());

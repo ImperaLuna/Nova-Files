@@ -133,6 +133,12 @@ impl MainWindow {
         self.parts.watch(&event, cx);
         match event {
             Event::Pong => self.set_status(CoreStatus::Connected, cx),
+            Event::FolderListed(Listing { id, .. }) | Event::FolderUnreadable { id, .. }
+                if self.refresh == Some(id) && self.asked == Some(id) && self.hands_full(cx) =>
+            {
+                self.asked = None;
+                self.held_refresh = self.listing_id();
+            }
             Event::FolderListed(listing) if self.asked == Some(listing.id) => {
                 self.listing_arrived(listing, cx);
             }
@@ -167,7 +173,7 @@ impl MainWindow {
                 self.folders_measured(&sizes, cx);
             }
             Event::FolderListed(stale) => self.dropped_listing(stale.id),
-            Event::FolderChanged(id) => self.folder_changed(id),
+            Event::FolderChanged(id) => self.folder_changed(id, cx),
             Event::WindowState(bytes) => {
                 self.host
                     .kept
@@ -210,13 +216,23 @@ impl MainWindow {
     }
 
     fn missing_named(&self, id: ListingId, path: &Path) -> Option<Listing> {
-        let named = self.host.rules.named(path)?;
-        named.empty_when_missing.then(|| Listing {
+        let named = self.host.rules.named(path);
+        let empty = named.is_some_and(|named| named.empty_when_missing);
+        (empty || self.reads_shown_again(id)).then(|| Listing {
             id,
             path: path.to_path_buf(),
             entries: Arc::from([]),
             folders: None,
         })
+    }
+
+    fn reads_shown_again(&self, id: ListingId) -> bool {
+        self.refresh == Some(id)
+            || (self.listing.is_some()
+                && self.asked == Some(id)
+                && !self.tab_starts_if_refused(id)
+                && !self.showing_found()
+                && self.requested == self.place_on_screen_now())
     }
 
     fn folder_refused(
@@ -230,6 +246,10 @@ impl MainWindow {
             && let Some(empty) = self.missing_named(id, &path)
         {
             self.listing_arrived(empty, cx);
+            return;
+        }
+        if self.refresh == Some(id) {
+            self.asked = None;
             return;
         }
         if self.tab_folder_refused(id, cx) {
@@ -249,18 +269,17 @@ impl MainWindow {
             cx.notify();
             return;
         }
-        match &self.listing {
-            None => {
-                if self.history.here().is_none()
-                    && let Some(fallback) = self.fallbacks.pop()
-                {
-                    self.falling_back = self.request(&fallback);
-                }
+        if self.listing.is_none() {
+            if self.history.here().is_none()
+                && let Some(fallback) = self.fallbacks.pop()
+            {
+                self.falling_back = self.request(&fallback);
             }
-            Some(_) => {
-                if mem::take(&mut self.core_moved) && self.place_on_screen_now() != Some(refused) {
-                    self.read_again();
-                }
+        } else if self.place_on_screen_now() != Some(refused) {
+            if mem::take(&mut self.core_moved) {
+                self.read_again();
+            } else {
+                self.refresh_shown();
             }
         }
         self.parts.refused(id, &path, cx);
@@ -305,19 +324,43 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn folder_changed(&mut self, id: ListingId) {
-        let shown = self.listing_id() == Some(id);
-        if shown && self.asked.is_none() && !self.searching() {
-            let asks_seen = self.asks_sent;
-            self.read_again();
-            self.asks_sent = asks_seen;
-            self.refresh = self.asked;
+    pub fn folder_changed(&mut self, id: ListingId, cx: &App) {
+        if self.listing_id() != Some(id) {
+            return;
         }
+        if self.hands_full(cx) {
+            self.held_refresh = Some(id);
+        } else {
+            self.refresh_shown();
+        }
+    }
+
+    pub(crate) fn settle_refresh(&mut self, cx: &App) {
+        if self.held_refresh.is_some() && !self.hands_full(cx) {
+            let held = self.held_refresh.take();
+            if held == self.listing_id() {
+                self.refresh_shown();
+            }
+        }
+    }
+
+    fn hands_full(&self, cx: &App) -> bool {
+        self.renaming(cx) || self.band.is_some() || (self.lifted() && cx.has_active_drag())
+    }
+
+    fn refresh_shown(&mut self) {
+        if self.asked.is_some() || self.searching() {
+            return;
+        }
+        let asks_seen = self.asks_sent;
+        self.read_again();
+        self.asks_sent = asks_seen;
+        self.refresh = self.asked;
     }
 
     fn dropped_listing(&mut self, id: ListingId) {
         let Some(listing) = &self.listing else { return };
-        if id <= listing.id {
+        if id <= listing.id || self.held_refresh == Some(listing.id) {
             return;
         }
         self.core_moved = true;

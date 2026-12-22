@@ -372,3 +372,23 @@ fn a_change_in_the_folder_listed_last_is_told() {
         Event::FolderChanged(ListingId(3))
     );
 }
+
+#[test]
+fn a_missing_folder_is_followed_until_it_comes() {
+    let folder = TestFolder::new("comes-later");
+    let later = folder.join("later");
+    let client = client();
+    let missing = client.list(1, &later);
+    assert!(matches!(
+        missing,
+        Event::FolderUnreadable {
+            reason: Unreadable::Missing,
+            ..
+        }
+    ));
+    fs::create_dir(&later).unwrap();
+    assert_eq!(
+        client.events.recv_timeout(ANSWER_TIMEOUT).unwrap(),
+        Event::FolderChanged(ListingId(1))
+    );
+}

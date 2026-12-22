@@ -274,10 +274,12 @@ async fn unreadable_folder_leaves_the_window_where_it_was(cx: &mut TestAppContex
         .await;
 
     assert_eq!(*refused.borrow(), [gone]);
-    view.read_with(cx, |view, _| {
-        assert_eq!(view.folder(), Some(tree.path()));
-        assert_eq!(view.entry_names(), ["Projects", "notes.txt"]);
-    });
+    view.condition::<WindowEvent>(cx, |view, _| view.entry_names() == ["notes.txt"])
+        .await;
+    assert_eq!(
+        view.read_with(cx, |view, _| view.folder().map(Path::to_path_buf)),
+        Some(tree.path().to_path_buf())
+    );
 }
 
 #[gpui::test]

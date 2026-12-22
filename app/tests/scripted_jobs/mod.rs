@@ -53,7 +53,7 @@ fn trash_asks(core: &mut Core) -> usize {
 }
 
 #[gpui::test]
-fn the_trash_is_read_again_on_arriving_in_it(cx: &mut TestAppContext) {
+fn the_trash_is_read_again_each_time_it_is_listed(cx: &mut TestAppContext) {
     let (view, cx, mut core) = window(cx);
     answer_listing(&mut core, ENTRIES);
     core.send(trash_api::Event::Listed {
@@ -80,7 +80,7 @@ fn the_trash_is_read_again_on_arriving_in_it(cx: &mut TestAppContext) {
     view.update(cx, |view, _| view.open(&trash.unwrap()));
     answer_listing(&mut core, 0);
     cx.run_until_parked();
-    assert_eq!(trash_asks(&mut core), 0);
+    assert_eq!(trash_asks(&mut core), 1);
 }
 
 fn press(cx: &mut VisualTestContext, selector: &'static str) {

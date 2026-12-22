@@ -32,6 +32,22 @@ impl ShownPeeks {
             .collect()
     }
 
+    pub fn rows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.keys().copied()
+    }
+
+    #[must_use]
+    pub fn move_rows(&mut self, to: &HashMap<usize, usize>) -> Vec<Arc<RenderImage>> {
+        let mut dropped = Vec::new();
+        for (row, items) in std::mem::take(&mut self.0) {
+            match to.get(&row) {
+                Some(&row) => drop(self.0.insert(row, items)),
+                None => dropped.extend(images(items)),
+            }
+        }
+        dropped
+    }
+
     #[must_use]
     pub fn take_all(&mut self) -> Vec<Arc<RenderImage>> {
         self.0

@@ -27,6 +27,22 @@ impl ShownThumbnails {
             .collect()
     }
 
+    pub fn rows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.keys().copied()
+    }
+
+    #[must_use]
+    pub fn move_rows(&mut self, to: &HashMap<usize, usize>) -> Vec<Arc<RenderImage>> {
+        let mut dropped = Vec::new();
+        for (row, image) in std::mem::take(&mut self.0) {
+            match to.get(&row) {
+                Some(&row) => drop(self.0.insert(row, image)),
+                None => dropped.push(image),
+            }
+        }
+        dropped
+    }
+
     #[must_use]
     pub fn take_all(&mut self) -> Vec<Arc<RenderImage>> {
         self.0.drain().map(|(_, image)| image).collect()
@@ -78,6 +94,22 @@ mod tests {
         let replaced = shown.insert(4, image());
 
         assert_eq!(replaced.map(|image| image.id), Some(first.id));
+    }
+
+    #[test]
+    fn thumbnails_move_with_their_files_and_the_rest_come_back() {
+        let mut shown = ShownThumbnails::default();
+        let images: Vec<_> = (0..3).map(|_| image()).collect();
+        for (row, image) in images.iter().enumerate() {
+            assert!(shown.insert(row, Arc::clone(image)).is_none());
+        }
+
+        let dropped = shown.move_rows(&HashMap::from([(0, 1), (2, 3)]));
+
+        assert_eq!(ids(&dropped), [images[1].id]);
+        assert!(shown.get(0).is_none());
+        assert_eq!(shown.get(1).map(|image| image.id), Some(images[0].id));
+        assert_eq!(shown.get(3).map(|image| image.id), Some(images[2].id));
     }
 
     #[test]
