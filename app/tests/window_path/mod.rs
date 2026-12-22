@@ -1,3 +1,5 @@
+use std::os::unix::fs::PermissionsExt as _;
+
 use gpui::{point, px, size};
 use nova_files_window::TextField;
 
@@ -282,6 +284,31 @@ async fn a_typed_file_is_selected_in_its_folder(cx: &mut TestAppContext) {
     let selected = view.read_with(cx, |view, _| view.selected_names());
     assert_eq!(selected, ["notes.txt"]);
     assert!(view.read_with(cx, |view, cx| view.path_field(cx).is_none()));
+}
+
+#[gpui::test]
+async fn a_typed_file_no_archiver_can_read_is_selected(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = TempFolder::tree("path");
+    let helper = tree.path().with_extension("archiver");
+    fs::write(&helper, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+    cx.update(|cx| {
+        nova_files_window::bind_window_keys(cx);
+        nova_files_window::bind_text_keys(cx);
+    });
+    let projects = tree.path().join("Projects");
+    let archiver = Some(nova_files::Archiver::at(helper));
+    let (view, cx) = window_with_archiver(cx, (&projects, tree.path()), Vec::new(), archiver);
+    wait_for_folder(&view, cx, &projects).await;
+    cx.run_until_parked();
+    click(cx, "path-fill");
+    cx.simulate_input("~/notes.txt");
+    cx.simulate_keystrokes("enter");
+    wait_for_folder(&view, cx, tree.path()).await;
+    cx.run_until_parked();
+    let selected = view.read_with(cx, |view, _| view.selected_names());
+    assert_eq!(selected, ["notes.txt"]);
 }
 
 #[gpui::test]

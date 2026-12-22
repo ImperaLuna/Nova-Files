@@ -56,6 +56,7 @@ impl Client {
                 path: path.to_owned(),
                 order: Order::default(),
                 filter: String::new(),
+                archives: nova_files_api::Archives::Enter,
             })
             .unwrap();
         self.events.recv_timeout(ANSWER_TIMEOUT).unwrap()

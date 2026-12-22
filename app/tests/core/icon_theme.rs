@@ -56,6 +56,7 @@ fn icons_through_the_core(root: &Path) {
                 path: root.join("files"),
                 order: Order::default(),
                 filter: String::new(),
+                archives: nova_files_api::Archives::Enter,
             })
             .unwrap();
         wait_for(

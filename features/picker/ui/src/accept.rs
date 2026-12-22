@@ -21,7 +21,7 @@ impl PickerPart {
             cx.notify();
             return;
         }
-        if let Some(folder) = pick.enters.clone() {
+        if let Some(folder) = self.entering(cx) {
             self.go(folder, cx);
             return;
         }
@@ -288,7 +288,10 @@ impl PickerPart {
         cx: &mut Context<Self>,
     ) {
         let Some(pick) = &mut self.pick else { return };
-        if reordered {
+        let before = pick.folder.replace(listing.path.clone());
+        let stayed =
+            before.as_ref() == Some(&listing.path) && pick.jump.is_none() && pick.recheck.is_none();
+        if reordered || stayed {
             let text = pick.name.read(cx).text();
             let unchanged = pick
                 .copied

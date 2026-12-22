@@ -465,7 +465,7 @@ impl MainWindow {
         .children(grips)
     }
 
-    fn column_widths(&self, cx: &Context<Self>) -> ColumnWidths {
+    pub(crate) fn column_widths(&self, cx: &Context<Self>) -> ColumnWidths {
         let has_part = self.parts.column(&self.scene(cx), cx).is_some();
         let width = |part| self.width_of(part, cx);
         let sorted = (!self.searching()).then(|| self.shown_order().key);

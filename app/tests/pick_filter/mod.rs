@@ -209,3 +209,33 @@ async fn many_types_scroll_inside_the_window(cx: &mut TestAppContext) {
     assert!(menu.top() >= gpui::Pixels::ZERO, "{menu:?}");
     assert!(menu.bottom() <= height, "{menu:?} past {height:?}");
 }
+
+#[gpui::test]
+async fn the_arrows_land_on_a_greyed_file_without_picking_it(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    fs::write(tree.path().join("report.pdf"), "").unwrap();
+    cx.update(nova_files_window::bind_window_keys);
+    let (view, cx, answers) = picker_with(cx, &tree, tree.path(), FILES, text_and_pdfs).await;
+    cx.simulate_keystrokes("down down down");
+    assert_eq!(name(&view, cx).as_deref(), Some("notes.txt"));
+    cx.simulate_keystrokes("down");
+    assert_eq!(name(&view, cx).as_deref(), Some(""));
+    cx.simulate_keystrokes("enter");
+    assert!(answers.try_recv().is_err());
+}
+
+#[gpui::test]
+async fn a_new_type_lets_go_of_a_file_it_greys(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    fs::write(tree.path().join("report.pdf"), "").unwrap();
+    let (view, cx, answers) = picker_with(cx, &tree, tree.path(), FILES, text_and_pdfs).await;
+    click(cx, "entry-2");
+    click(cx, "pick-filter");
+    click(cx, "pick-filter-1");
+    cx.run_until_parked();
+    assert_eq!(name(&view, cx).as_deref(), Some(""));
+    click(cx, "pick-accept");
+    assert!(answers.try_recv().is_err());
+}

@@ -360,6 +360,7 @@ fn a_folder_asked_for_after_a_find_replaces_it() {
         path: scratch.home(),
         order: Order::default(),
         filter: String::new(),
+        archives: nova_files_api::Archives::Enter,
     };
     client.connection.send(list).unwrap();
     let started = Instant::now();

@@ -181,3 +181,37 @@ async fn found_files_show_their_names_at_the_pickers_size(cx: &mut TestAppContex
     let shown = cx.debug_bounds("name-0").unwrap();
     assert!(shown.size.width >= px(READABLE_NAME), "{shown:?}");
 }
+
+#[gpui::test]
+async fn a_folder_clicked_at_the_question_drops_it_and_opens(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let (view, cx, answers) = picker(cx, &tree, tree.path(), save("notes.txt")).await;
+    cx.simulate_keystrokes("enter");
+    asked(&view, cx).await;
+    click(cx, "entry-0");
+    assert_eq!(view.read_with(cx, MainWindow::pick_conflict), None);
+    click(cx, "pick-accept");
+    wait_for_folder(&view, cx, &tree.path().join("Projects")).await;
+    assert_eq!(name(&view, cx).as_deref(), Some("notes.txt"));
+    assert!(answers.try_recv().is_err());
+}
+
+#[gpui::test]
+async fn reading_the_folder_again_keeps_the_file_picked(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let (view, cx, answers) = picker(cx, &tree, tree.path(), FILES).await;
+    click(cx, "entry-2");
+    view.update(cx, |view, _| view.open(tree.path()));
+    view.condition::<WindowEvent>(cx, |view, _| !view.waiting())
+        .await;
+    cx.run_until_parked();
+    assert_eq!(selected(&view, cx), Some(vec![EntryId(2)]));
+    assert_eq!(name(&view, cx).as_deref(), Some("notes.txt"));
+    click(cx, "pick-accept");
+    assert_eq!(
+        answers.try_recv().ok(),
+        Some(picked(tree.path().join("notes.txt")))
+    );
+}

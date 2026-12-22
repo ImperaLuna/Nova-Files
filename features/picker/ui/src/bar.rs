@@ -23,11 +23,12 @@ impl PickerPart {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let pick = self.pick.as_ref()?;
-        Some(bar(pick, cx).into_any_element())
+        let enters = self.entering(cx).is_some();
+        Some(bar(pick, enters, cx).into_any_element())
     }
 }
 
-fn bar(pick: &Picking, cx: &Context<PickerPart>) -> impl IntoElement {
+fn bar(pick: &Picking, enters: bool, cx: &Context<PickerPart>) -> impl IntoElement {
     let colors = Colors::of(cx);
     let name = div()
         .debug_selector(|| "pick-name".to_owned())
@@ -64,8 +65,13 @@ fn bar(pick: &Picking, cx: &Context<PickerPart>) -> impl IntoElement {
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx))),
         )
         .child(
-            button("pick-accept", shown_label(pick).into(), true, &colors)
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.accept(cx))),
+            button(
+                "pick-accept",
+                shown_label(pick, enters).into(),
+                true,
+                &colors,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.accept(cx))),
         );
     let question = pick.conflict.as_ref().map(|conflict| {
         let keep_both = format!(
@@ -101,8 +107,8 @@ fn bar(pick: &Picking, cx: &Context<PickerPart>) -> impl IntoElement {
         .children(question)
 }
 
-fn shown_label(pick: &Picking) -> String {
-    if pick.enters.is_some() {
+fn shown_label(pick: &Picking, enters: bool) -> String {
+    if enters {
         Mode::Folders.label().to_owned()
     } else {
         accept_label(&pick.request)
@@ -202,6 +208,7 @@ fn menu_item(pick: &Picking, filter: Option<usize>, cx: &Context<PickerPart>) ->
                 pick.filter = filter;
                 pick.filter_menu = false;
             }
+            this.drop_greyed(cx);
             cx.notify();
         }))
         .child(label(&pick.request, filter))

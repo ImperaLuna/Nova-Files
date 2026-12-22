@@ -55,7 +55,7 @@ impl MainWindow {
         self.search.reveal = None;
         let place = if same_folder { Place::Kept } else { Place::Top };
         self.listing_replaced(listing, place);
-        if !reordered && self.picker() && !picks_shown {
+        if !same_folder && self.picker() && !picks_shown {
             self.selection = None;
         }
         self.path_bar

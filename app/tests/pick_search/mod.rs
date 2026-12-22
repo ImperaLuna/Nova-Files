@@ -1,5 +1,14 @@
 use super::*;
 
+fn searched(view: &Entity<MainWindow>, cx: &VisualTestContext) -> String {
+    let search = view
+        .read_with(cx, |view, _| {
+            view.part::<nova_files_search_ui::SearchPart>()
+        })
+        .unwrap();
+    search.read_with(cx, nova_files_search_ui::SearchPart::query)
+}
+
 fn deep_tree() -> TempFolder {
     let tree = picker_tree();
     fs::write(tree.path().join("Projects/nova/deep.txt"), "").unwrap();
@@ -205,6 +214,7 @@ async fn escape_leaves_the_search_before_the_picker(cx: &mut TestAppContext) {
     view.condition::<WindowEvent>(cx, |view, _| !view.searching() && !view.waiting())
         .await;
     wait_for_name(&view, cx, "").await;
+    assert_eq!(searched(&view, cx), "");
     assert!(answers.try_recv().is_err());
 
     cx.simulate_keystrokes("escape");

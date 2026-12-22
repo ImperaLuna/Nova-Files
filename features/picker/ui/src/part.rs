@@ -12,9 +12,7 @@ use nova_files_picker_api::{PickAnswer, PickId, PickKind, PickRequest};
 use nova_files_properties_api::{Event as PropertiesEvent, PropertiesId};
 use nova_files_shell::text::{TextField, TextFieldEvent};
 use nova_files_shell::typed;
-use nova_files_shell::{
-    Click, ClickAnswer, Entries, Host, Location, Navigator, Part, SelectionMade, Slots,
-};
+use nova_files_shell::{Click, ClickAnswer, Host, Location, Navigator, Part, SelectionMade, Slots};
 
 use crate::size::{PICKER, PickerState};
 use crate::{Mode, filter, is_plain_name, names_text};
@@ -40,6 +38,7 @@ pub struct Picking {
     pub(crate) quiet: bool,
     pub(crate) naming: bool,
     pub(crate) enters: Option<PathBuf>,
+    pub(crate) folder: Option<PathBuf>,
     _name_events: Subscription,
 }
 
@@ -116,6 +115,7 @@ impl PickerPart {
             quiet: false,
             naming: false,
             enters: None,
+            folder: self.folder_of(cx),
             _name_events: name_events,
         });
         cx.notify();
@@ -230,7 +230,10 @@ impl PickerPart {
             return;
         }
         if self.host.entries.read(cx).searching() {
-            self.host.entries.update(cx, Entries::take_back);
+            self.host.entries.update(cx, |entries, cx| {
+                entries.over_left(cx);
+                entries.take_back(cx);
+            });
         } else {
             self.cancel(cx);
         }
@@ -255,6 +258,25 @@ impl PickerPart {
             .answer(PickAnswer::Picked { paths, filter });
         self.host.nav.update(cx, Navigator::close);
         true
+    }
+
+    pub(crate) fn entering(&self, cx: &App) -> Option<PathBuf> {
+        let wanted = self.pick.as_ref()?.enters.as_ref()?;
+        let entries = self.host.entries.read(cx);
+        let selected = lone_path(entries.listing()?, entries.selected_ids())?;
+        (selected == *wanted).then_some(selected)
+    }
+
+    pub(crate) fn drop_greyed(&self, cx: &mut Context<Self>) {
+        let greyed = {
+            let entries = self.host.entries.read(cx);
+            entries.selected().iter().any(|entry| self.dims(entry))
+        };
+        if greyed {
+            self.host
+                .entries
+                .update(cx, |entries, cx| entries.select(Vec::new(), cx));
+        }
     }
 
     pub(crate) fn waiting(&self, cx: &App) -> bool {
@@ -296,6 +318,9 @@ impl PickerPart {
             .filter(|entry| entry.kind == EntryKind::File)
             .map(|entry| (entry.id, entry.name.to_string_lossy().into_owned()))
             .collect();
+        pick.conflict = None;
+        pick.recheck = None;
+        pick.jump = None;
         if files.is_empty() && !ids.is_empty() && pick.mode == Mode::Save {
             pick.enters = listing.as_ref().and_then(|shown| lone_path(shown, &ids));
             cx.notify();
@@ -314,9 +339,6 @@ impl PickerPart {
             pick.copied =
                 (!files.is_empty()).then(|| (files.into_iter().map(|(id, _)| id).collect(), text));
         }
-        pick.conflict = None;
-        pick.recheck = None;
-        pick.jump = None;
         cx.notify();
     }
 

@@ -71,6 +71,7 @@ impl MainWindow {
     }
 
     pub(crate) fn grip_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let spare = self.column_widths(cx).spare(self.row_room);
         let Some(held) = &mut self.grip else { return };
         let moved = event.position.x - held.from;
         let grown = if grows_rightward(held.part) {
@@ -79,6 +80,10 @@ impl MainWindow {
             -moved
         };
         let (narrowest, widest) = bounds(held.part);
+        let widest = match held.part {
+            Resizable::Sidebar => widest,
+            _ => widest.min(held.width + spare).max(narrowest),
+        };
         held.width = (held.start + grown).clamp(narrowest, widest).round();
         cx.notify();
     }

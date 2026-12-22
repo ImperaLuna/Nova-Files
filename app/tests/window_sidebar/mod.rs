@@ -476,3 +476,18 @@ async fn a_column_drags_wider_and_stays_so_in_the_next_folder(cx: &mut TestAppCo
     cx.run_until_parked();
     assert_eq!(width(cx), before + px(40.0));
 }
+
+#[gpui::test]
+async fn a_column_stops_growing_where_names_need_the_room(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = TempFolder::tree("column-grip");
+    let (view, cx) = window_on(cx, tree.path(), tree.path());
+    wait_for_folder(&view, cx, tree.path()).await;
+    cx.run_until_parked();
+    settings_read(&view, cx).await;
+    cx.simulate_resize(size(px(1000.0), px(700.0)));
+
+    drag_grip(cx, "grip-type", -900.0);
+    assert!(cx.debug_bounds("head-type").is_some());
+    assert!(cx.debug_bounds("grip-type").is_some());
+}

@@ -36,6 +36,10 @@ impl ColumnWidths {
         self
     }
 
+    pub fn spare(&self, room: Pixels) -> Pixels {
+        (self.name_room(room) - NAME_NARROWEST).max(Pixels::ZERO)
+    }
+
     fn name_room(&self, room: Pixels) -> Pixels {
         [self.part, self.folder, self.kind, self.modified, self.size]
             .into_iter()
