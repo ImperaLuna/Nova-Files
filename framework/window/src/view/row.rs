@@ -13,6 +13,7 @@ use nova_files_api::{Entry, EntryId, EntryKind, IconKind, Listing, ListingId};
 use nova_files_shell::Allow;
 
 use super::full_name::full_name_on_hover;
+use crate::columns::ColumnWidths;
 use crate::theme::{Colors, radius, size, space};
 use crate::window::{Aim, DraggedRow, MainWindow};
 
@@ -30,15 +31,6 @@ impl Corners {
             bottom: !(joined && index.checked_add(1).is_some_and(&selected)),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct ColumnWidths {
-    pub part: Pixels,
-    pub folder: Pixels,
-    pub kind: Pixels,
-    pub modified: Pixels,
-    pub size: Pixels,
 }
 
 #[derive(Default)]
@@ -72,19 +64,29 @@ pub fn cells(
         .gap(size::COLUMN_GAP)
         .h_full()
         .child(div().flex_1().min_w_0().h_full().child(name))
-        .children(middle.part.map(|part| column(widths.part).child(part)))
         .children(
-            middle
+            widths
+                .part
+                .zip(middle.part)
+                .map(|(width, part)| column(width).child(part)),
+        )
+        .children(
+            widths
                 .folder
-                .map(|folder| column(widths.folder).child(folder)),
+                .zip(middle.folder)
+                .map(|(width, folder)| column(width).child(folder)),
         )
-        .child(column(widths.kind).child(kind))
-        .child(
-            column(widths.modified)
+        .children(widths.kind.map(|width| column(width).child(kind)))
+        .children(widths.modified.map(|width| {
+            column(width)
                 .debug_selector(|| modified_selector)
-                .child(modified),
+                .child(modified)
+        }))
+        .children(
+            widths
+                .size
+                .map(|width| column(width).justify_end().child(size_cell)),
         )
-        .child(column(widths.size).justify_end().child(size_cell))
 }
 
 pub fn share_cell(text_content: String, share: Option<f32>, colors: &Colors) -> impl IntoElement {

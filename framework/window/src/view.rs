@@ -19,7 +19,7 @@ pub use row::{RowIcon, entry_kind};
 use gpui::{
     App, Context, DispatchPhase, Div, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
-    ParentElement as _, Render, ScrollEvent, Styled as _, Window, canvas, div,
+    ParentElement as _, Pixels, Render, ScrollEvent, Styled as _, Window, canvas, div,
     prelude::FluentBuilder as _,
 };
 
@@ -61,6 +61,7 @@ impl MainWindow {
         let colors = Colors::of(cx);
         let main = !self.picker();
         let narrow = window.viewport_size().width < theme::window::NARROW_WIDTH;
+        self.row_room = self.room_for_a_row(window.viewport_size().width, narrow, cx);
         if window.focused(cx).is_none() {
             window.focus(&self.keys_home(cx), cx);
         }
@@ -131,6 +132,16 @@ impl MainWindow {
                 this.lift_dropped(cx);
                 this.pointer_carried(None, cx);
             }))
+    }
+
+    fn room_for_a_row(&self, window: Pixels, narrow: bool, cx: &App) -> Pixels {
+        let beside = if narrow {
+            Pixels::ZERO
+        } else {
+            self.width_of(Resizable::Sidebar, cx) + size::GAP + size::GAP
+        };
+        let pads = size::SHEET_PAD + size::ROW_PAD;
+        window - beside - pads - pads
     }
 
     fn tab_keys(root: Div, cx: &Context<Self>) -> Div {

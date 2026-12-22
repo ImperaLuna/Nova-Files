@@ -270,6 +270,7 @@ pub mod size {
     pub const SIDEBAR_NARROWEST: Pixels = px(160.0);
     pub const SIDEBAR_WIDEST: Pixels = px(420.0);
     pub const COLUMN_NARROWEST: Pixels = px(60.0);
+    pub const NAME_NARROWEST: Pixels = px(220.0);
     pub const COLUMN_WIDEST: Pixels = px(400.0);
     pub const GRIP_REACH: Pixels = px(8.0);
     pub const GRIP_LINE: Pixels = px(2.0);
