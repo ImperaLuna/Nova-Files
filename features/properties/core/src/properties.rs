@@ -80,7 +80,6 @@ fn read(path: &Path) -> io::Result<Properties> {
         .map(|drive| drive.f_flag.contains(StatVfsMountFlags::RDONLY));
     let mask = stat.stx_mask;
     let is_link = matches!(kind, PathKind::Link { .. });
-    let may_add = kind == PathKind::Folder && may_add(path);
     Ok(Properties {
         path: path.to_owned(),
         kind,
@@ -94,7 +93,7 @@ fn read(path: &Path) -> io::Result<Properties> {
         owner: user(stat.stx_uid),
         group: group(stat.stx_gid),
         may_change: !is_link && may_change(geteuid().as_raw(), stat.stx_uid),
-        may_add,
+        may_add: path.is_dir() && may_write(path),
         groups: own_groups().into_iter().map(group).collect(),
         read_only,
     })
@@ -114,14 +113,8 @@ fn kind(at: &OwnedFd, stat: &Statx) -> io::Result<PathKind> {
     })
 }
 
-fn may_add(folder: &Path) -> bool {
-    accessat(
-        CWD,
-        folder,
-        Access::WRITE_OK.union(Access::EXEC_OK),
-        AtFlags::EACCESS,
-    )
-    .is_ok()
+fn may_write(path: &Path) -> bool {
+    accessat(CWD, path, Access::WRITE_OK, AtFlags::EACCESS).is_ok()
 }
 
 const fn may_change(user: u32, owner: u32) -> bool {

@@ -13,11 +13,15 @@ use crate::part::{Conflict, PickerPart, Probe, Probed, Recheck};
 use crate::problem::Problem;
 
 // https://man7.org/linux/man-pages/man7/path_resolution.7.html
-const LONGEST_NAME: usize = 255;
+const USUAL_LONGEST: usize = 255;
 
 impl PickerPart {
     pub(crate) fn save_new(&mut self, folder: &Path, name: OsString, cx: &mut Context<Self>) {
         self.recheck(folder, name, None, cx);
+    }
+
+    pub(crate) fn takes_files(&self, folder: &Path) -> bool {
+        self.host.rules.for_folder(folder).allows(Allow::Change)
     }
 
     fn recheck(
@@ -27,11 +31,7 @@ impl PickerPart {
         beside: Option<OsString>,
         cx: &mut Context<Self>,
     ) {
-        if name.len() > LONGEST_NAME {
-            self.fails(Problem::TooLong, cx);
-            return;
-        }
-        if !self.host.rules.for_folder(folder).allows(Allow::Change) {
+        if !self.takes_files(folder) {
             self.fails(Problem::CantSave, cx);
             return;
         }
@@ -147,6 +147,9 @@ impl PickerPart {
             }
             (Some(Probed::Folder), Ok(true)) => {
                 self.answer(recheck.folder.join(recheck.name), cx);
+            }
+            (Some(Probed::Name), Err(Unreadable::Failed)) if recheck.name.len() > USUAL_LONGEST => {
+                self.fails(Problem::TooLong, cx);
             }
             _ => self.fails(Problem::CantSave, cx),
         }

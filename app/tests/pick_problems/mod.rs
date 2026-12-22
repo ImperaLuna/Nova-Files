@@ -1,4 +1,4 @@
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 
 use nova_files_picker_ui::Problem;
 
@@ -108,4 +108,65 @@ async fn a_folder_that_cant_be_read_says_so(cx: &mut TestAppContext) {
         Some(tree.path().to_path_buf())
     );
     made_with_mode(&closed, OPEN_AGAIN);
+}
+
+#[gpui::test]
+async fn a_folder_that_is_a_link_takes_a_save(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let link = tree.path().join("link");
+    symlink(tree.path().join("Projects"), &link).unwrap();
+    let (view, cx, answers) = picker(cx, &tree, &link, save("a.txt")).await;
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        answer(&view, cx, &answers).await,
+        Some(picked(link.join("a.txt")))
+    );
+}
+
+#[gpui::test]
+async fn a_folder_picker_forgets_a_problem_once_another_folder_is_selected(
+    cx: &mut TestAppContext,
+) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let closed = tree.path().join("A closed folder");
+    made_with_mode(&closed, NO_ACCESS);
+    let (view, cx, _answers) = picker(cx, &tree, tree.path(), FOLDERS).await;
+    double_click(cx, "entry-0");
+    fails_with(&view, cx, Problem::CantOpen).await;
+    click(cx, "entry-1");
+    assert!(!problem_shows(cx));
+    made_with_mode(&closed, OPEN_AGAIN);
+}
+
+#[gpui::test]
+async fn nothing_in_the_trash_is_saved_over(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let trash = tree.path().join(".local/share/Trash/files");
+    fs::create_dir_all(&trash).unwrap();
+    fs::write(trash.join("old.txt"), "").unwrap();
+    let (view, cx, answers) = picker(cx, &tree, tree.path(), save("old.txt")).await;
+    view.update(cx, |view, _| view.open(&trash));
+    wait_for_folder(&view, cx, &trash).await;
+    cx.simulate_keystrokes("enter");
+    fails_with(&view, cx, Problem::CantSave).await;
+    assert_eq!(view.read_with(cx, MainWindow::pick_conflict), None);
+    assert!(answers.try_recv().is_err());
+}
+
+#[gpui::test]
+async fn reading_the_folder_again_keeps_the_question(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let (view, cx, _answers) = picker(cx, &tree, tree.path(), save("a.txt")).await;
+    click(cx, "entry-2");
+    cx.simulate_keystrokes("enter");
+    asked(&view, cx).await;
+    view.update(cx, |view, _| view.open(tree.path()));
+    view.condition::<WindowEvent>(cx, |view, _| !view.waiting())
+        .await;
+    cx.run_until_parked();
+    assert!(view.read_with(cx, MainWindow::pick_conflict).is_some());
 }

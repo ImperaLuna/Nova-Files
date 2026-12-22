@@ -59,8 +59,8 @@ pub struct Properties {
     /// it, or are the superuser (which a network drive may still refuse).
     /// Never for a link, which keeps no permissions of its own.
     pub may_change: bool,
-    /// Whether the user may make something new in it. Never for anything
-    /// but a folder.
+    /// Whether the user may make something new in it: it is a folder they
+    /// may write to, or a link that leads to one.
     pub may_add: bool,
     /// The groups the user is in, which they may give what they own.
     pub groups: Vec<Account>,

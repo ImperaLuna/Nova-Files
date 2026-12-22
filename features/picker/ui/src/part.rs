@@ -332,7 +332,9 @@ impl PickerPart {
         };
         let Some(pick) = &mut self.pick else { return };
         pick.naming = false;
+        pick.problem = None;
         if mem::take(&mut pick.quiet) || pick.mode == Mode::Folders {
+            cx.notify();
             return;
         }
         let entries = listing
@@ -346,7 +348,6 @@ impl PickerPart {
             .map(|entry| (entry.id, entry.name.to_string_lossy().into_owned()))
             .collect();
         pick.conflict = None;
-        pick.problem = None;
         pick.recheck = None;
         pick.jump = None;
         if files.is_empty() && !ids.is_empty() && pick.mode == Mode::Save {

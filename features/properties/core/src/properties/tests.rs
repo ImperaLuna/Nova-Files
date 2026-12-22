@@ -191,7 +191,11 @@ fn only_a_folder_the_user_may_write_to_takes_something_new() {
     let file = open.join("notes");
     fs::write(&file, b"").unwrap();
 
+    let link = folder.path().join("link");
+    symlink(&open, &link).unwrap();
+
     assert!(properties(&open).may_add);
+    assert!(properties(&link).may_add);
     assert!(!properties(&file).may_add);
     assert_eq!(properties(&closed).may_add, geteuid().is_root());
 }

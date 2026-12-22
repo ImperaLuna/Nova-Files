@@ -258,8 +258,11 @@ impl PickerPart {
             (Mode::Files, EntryKind::File) => {
                 self.answer(folder.join(name), cx);
             }
+            (Mode::Save, EntryKind::File) if !self.takes_files(folder) => {
+                self.fails(Problem::CantSave, cx);
+            }
             (Mode::Save, EntryKind::File) => self.ask_over(folder, name, cx),
-            (Mode::Folders, EntryKind::File) => {}
+            (Mode::Folders, EntryKind::File) => self.fails(Problem::CantOpen, cx),
         }
     }
 
@@ -293,8 +296,16 @@ impl PickerPart {
     ) {
         let Some(pick) = &mut self.pick else { return };
         let before = pick.folder.replace(listing.path.clone());
-        let stayed =
-            before.as_ref() == Some(&listing.path) && pick.jump.is_none() && pick.recheck.is_none();
+        let same_folder = before.as_ref() == Some(&listing.path) && pick.jump.is_none();
+        let probing = pick
+            .recheck
+            .as_ref()
+            .is_some_and(|recheck| recheck.probe.is_some());
+        if same_folder && (probing || pick.conflict.is_some()) {
+            pick.copied = None;
+            return;
+        }
+        let stayed = same_folder && pick.recheck.is_none();
         if reordered || stayed {
             let text = pick.name.read(cx).text();
             let unchanged = pick
