@@ -270,6 +270,21 @@ async fn a_folder_that_cant_be_read_keeps_the_text_selected(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+async fn a_typed_file_is_selected_in_its_folder(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = TempFolder::tree("path");
+    let (view, cx) = typing_window(cx, &tree, &tree.path().join("Projects")).await;
+    click(cx, "path-fill");
+    cx.simulate_input("~/notes.txt");
+    cx.simulate_keystrokes("enter");
+    wait_for_folder(&view, cx, tree.path()).await;
+    cx.run_until_parked();
+    let selected = view.read_with(cx, |view, _| view.selected_names());
+    assert_eq!(selected, ["notes.txt"]);
+    assert!(view.read_with(cx, |view, cx| view.path_field(cx).is_none()));
+}
+
+#[gpui::test]
 async fn escape_or_enter_on_the_same_path_puts_the_crumbs_back(cx: &mut TestAppContext) {
     let _watchdog = Watchdog::start();
     let tree = TempFolder::tree("path");

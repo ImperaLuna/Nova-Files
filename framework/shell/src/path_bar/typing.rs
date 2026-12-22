@@ -83,6 +83,12 @@ impl PathBar {
         }
     }
 
+    pub fn waits_for(&self, id: ListingId) -> bool {
+        self.field
+            .as_ref()
+            .is_some_and(|typing| typing.going == Some(id))
+    }
+
     pub fn going(&mut self, asked: Option<ListingId>, cx: &mut Context<Self>) {
         let Some(typing) = &mut self.field else {
             return;

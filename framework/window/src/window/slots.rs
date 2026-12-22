@@ -422,7 +422,7 @@ impl MainWindow {
         }
     }
 
-    fn show_in_folder(&mut self, path: &Path) {
+    pub(super) fn show_in_folder(&mut self, path: &Path) {
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
             return;
         };
