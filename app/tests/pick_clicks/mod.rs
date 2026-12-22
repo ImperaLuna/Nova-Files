@@ -305,3 +305,16 @@ async fn a_hidden_file_typed_in_the_path_bar_takes_no_later_selection(cx: &mut T
     cx.run_until_parked();
     assert_eq!(name(&view, cx).as_deref(), Some("notes.txt"));
 }
+
+#[gpui::test]
+async fn a_picked_file_that_goes_is_no_longer_picked(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let (view, cx, answers) = picker(cx, &tree, tree.path(), FILES).await;
+    click(cx, "entry-2");
+    assert_eq!(name(&view, cx).as_deref(), Some("notes.txt"));
+    fs::remove_file(tree.path().join("notes.txt")).unwrap();
+    wait_for_name(&view, cx, "").await;
+    click(cx, "pick-accept");
+    assert!(answers.try_recv().is_err());
+}

@@ -1,9 +1,12 @@
-use std::sync::Arc;
+use std::mem;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use nova_files_api::{
     ClientGone, Details, EntryId, Event, EventSink, Listing, ListingId, Message, ThumbnailSize,
 };
+use nova_files_disk::Stop;
+use nova_files_disk::folder_watch::FolderWatch;
 use nova_files_disk::ports::Icons;
 
 use crate::details_queue;
@@ -24,6 +27,7 @@ pub struct RowPictures {
 pub struct Client {
     events: Arc<dyn EventSink>,
     current_listing: Arc<AtomicU64>,
+    watched: Mutex<Option<Arc<Stop>>>,
     details: Option<Arc<details_queue::Queue>>,
     rows: Option<Arc<dyn RowWatch>>,
     icons: Arc<dyn Icons>,
@@ -40,6 +44,7 @@ impl Client {
         Self {
             events,
             current_listing: Arc::new(AtomicU64::new(NO_LISTING)),
+            watched: Mutex::new(None),
             details,
             rows,
             icons: Arc::clone(icons),
@@ -71,10 +76,13 @@ impl Client {
 
     pub fn start_listing(&self, id: ListingId) -> ListingJob {
         self.current_listing.store(id.0, Ordering::SeqCst);
+        let stop = Stop::new().map(Arc::new).ok();
+        self.replace_watch(stop.clone());
         ListingJob {
             id,
             events: Arc::clone(&self.events),
             current: Arc::clone(&self.current_listing),
+            stop,
             details: self.details.clone(),
             rows: self.rows.clone(),
             icons: Arc::clone(&self.icons),
@@ -83,6 +91,17 @@ impl Client {
 
     fn cancel_listing(&self) {
         self.current_listing.store(NO_LISTING, Ordering::SeqCst);
+        self.replace_watch(None);
+    }
+
+    fn replace_watch(&self, next: Option<Arc<Stop>>) {
+        let before = mem::replace(
+            &mut *self.watched.lock().unwrap_or_else(PoisonError::into_inner),
+            next,
+        );
+        if let Some(before) = before {
+            before.stop();
+        }
     }
 }
 
@@ -96,6 +115,7 @@ pub struct ListingJob {
     id: ListingId,
     events: Arc<dyn EventSink>,
     current: Arc<AtomicU64>,
+    stop: Option<Arc<Stop>>,
     details: Option<Arc<details_queue::Queue>>,
     rows: Option<Arc<dyn RowWatch>>,
     icons: Arc<dyn Icons>,
@@ -108,6 +128,15 @@ impl ListingJob {
 
     pub fn cancelled(&self) -> bool {
         self.current.load(Ordering::SeqCst) != self.id.0
+    }
+
+    pub fn tell_when_changed(&self, watch: &FolderWatch) {
+        let Some(stop) = &self.stop else { return };
+        match watch.changed(stop) {
+            Ok(true) => self.answer(Event::FolderChanged(self.id)),
+            Ok(false) => {}
+            Err(error) => log::warn!("stopped following a folder: {error}"),
+        }
     }
 
     pub fn answer<M: Message>(&self, message: M) {

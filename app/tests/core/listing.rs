@@ -349,3 +349,26 @@ fn folder_without_permission_is_reported() {
         }
     ));
 }
+
+#[test]
+fn a_change_in_the_folder_listed_last_is_told() {
+    let (before, now) = (TestFolder::new("left"), TestFolder::new("shown"));
+    let client = client();
+    listing(client.list(1, before.path()));
+    listing(client.list(2, now.path()));
+
+    fs::write(before.join("unseen.txt"), "").unwrap();
+    fs::write(now.join("new.txt"), "").unwrap();
+    assert_eq!(
+        client.events.recv_timeout(ANSWER_TIMEOUT).unwrap(),
+        Event::FolderChanged(ListingId(2))
+    );
+
+    let again = listing(client.list(3, now.path()));
+    assert_eq!(names(&again), [("new.txt".to_owned(), EntryKind::File)]);
+    fs::remove_file(now.join("new.txt")).unwrap();
+    assert_eq!(
+        client.events.recv_timeout(ANSWER_TIMEOUT).unwrap(),
+        Event::FolderChanged(ListingId(3))
+    );
+}

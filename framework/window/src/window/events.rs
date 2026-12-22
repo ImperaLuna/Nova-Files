@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -7,7 +8,7 @@ use gpui::{App, Context, UniformListScrollHandle};
 use nova_files_api::{Event, FolderSizes, HiddenFiles, Listing, ListingId, Unreadable};
 use nova_files_shell::{Entries, KnownFolders, Published, ThumbnailsShown};
 
-use super::{CoreStatus, MainWindow, WindowEvent};
+use super::{CoreStatus, MainWindow, RowRead, WindowEvent};
 use crate::island;
 use crate::jump::TypeJump;
 use crate::selection::{Selection, entry_at};
@@ -90,11 +91,34 @@ impl MainWindow {
             .or_else(|| self.folder().map(Location::from))
     }
 
+    fn details_carried(&mut self, next: &Listing) -> HashMap<usize, RowRead> {
+        let details = mem::take(&mut self.details);
+        let Some(shown) = self.listing.as_ref() else {
+            return HashMap::new();
+        };
+        if shown.folders.is_some() || next.folders.is_some() {
+            return HashMap::new();
+        }
+        let mut by_name: HashMap<&OsStr, RowRead> = details
+            .into_iter()
+            .filter_map(|(index, read)| Some((shown.entries.get(index)?.name.as_os_str(), read)))
+            .collect();
+        next.entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| Some((index, by_name.remove(entry.name.as_os_str())?)))
+            .collect()
+    }
+
     pub(super) fn listing_replaced(&mut self, listing: Listing, place: Place) {
         self.counted = island::count_of(&listing.entries).into();
+        self.details = if place == Place::Kept {
+            self.details_carried(&listing)
+        } else {
+            HashMap::new()
+        };
         self.listing = Some(listing);
         self.core_moved = false;
-        self.details = HashMap::new();
         self.shares.forget(place == Place::Top);
         self.rows_wanted = 0..0;
         if place == Place::Top {
@@ -143,6 +167,7 @@ impl MainWindow {
                 self.folders_measured(&sizes, cx);
             }
             Event::FolderListed(stale) => self.dropped_listing(stale.id),
+            Event::FolderChanged(id) => self.folder_changed(id),
             Event::WindowState(bytes) => {
                 self.host
                     .kept
@@ -278,6 +303,16 @@ impl MainWindow {
         self.forget_rows(cx);
         cx.emit(WindowEvent::Settings);
         cx.notify();
+    }
+
+    fn folder_changed(&mut self, id: ListingId) {
+        let shown = self.listing_id() == Some(id);
+        if shown && self.asked.is_none() && !self.searching() {
+            let asks_seen = self.asks_sent;
+            self.read_again();
+            self.asks_sent = asks_seen;
+            self.refresh = self.asked;
+        }
     }
 
     fn dropped_listing(&mut self, id: ListingId) {

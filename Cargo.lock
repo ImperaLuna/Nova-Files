@@ -3850,6 +3850,7 @@ dependencies = [
 name = "nova-files-entries-core"
 version = "0.1.0"
 dependencies = [
+ "log",
  "nova-files-api",
  "nova-files-disk",
  "nova-files-test-folder",
@@ -3922,6 +3923,7 @@ version = "0.1.0"
 dependencies = [
  "log",
  "nova-files-api",
+ "nova-files-disk",
  "nova-files-git-api",
  "nova-files-test-folder",
  "rustix",

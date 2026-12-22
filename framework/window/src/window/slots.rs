@@ -276,7 +276,7 @@ impl MainWindow {
             listing,
             selected,
             picker: self.host.opening.is_some(),
-            asked: self.asked,
+            asked: self.asked.filter(|_| self.waiting()),
             laid: self.laid(),
             details_only: self.details_only(),
             cursor: self.cursor(),

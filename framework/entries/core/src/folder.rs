@@ -5,6 +5,7 @@ use std::thread;
 use nova_files_api::{
     Archives, Details, Entry, Event, HiddenFiles, Listing, ListingId, Order, SortKey, Unreadable,
 };
+use nova_files_disk::folder_watch::FolderWatch;
 
 use crate::client::{Client, ListingJob};
 use crate::list::{self, Stopped};
@@ -48,6 +49,7 @@ pub fn list_folder(
         .name(LIST_THREAD.to_owned())
         .spawn(move || {
             let cancelled = || job.cancelled();
+            let watch = FolderWatch::start(&job_path).ok();
             let entries = match list::read_folder(&job_path, cancelled) {
                 Ok(entries) => list::keep_named(list::keep_shown(entries, hidden), &filter),
                 Err(Stopped::Unreadable(reason)) => {
@@ -83,6 +85,9 @@ pub fn list_folder(
                 });
             }
             memory::give_back();
+            if let Some(watch) = watch {
+                job.tell_when_changed(&watch);
+            }
         });
     if spawned.is_err() {
         client
