@@ -11,8 +11,8 @@ use nova_files_api::{MODE_BITS, Unreadable};
 use nova_files_messages::EventSink;
 use nova_files_properties_api::{Account, Event, PathKind, Properties, PropertiesId};
 use rustix::fs::{
-    AtFlags, CWD, FileType, Mode, OFlags, StatVfsMountFlags, Statx, StatxFlags, StatxTimestamp,
-    fstatvfs, openat, readlinkat, statx,
+    Access, AtFlags, CWD, FileType, Mode, OFlags, StatVfsMountFlags, Statx, StatxFlags,
+    StatxTimestamp, accessat, fstatvfs, openat, readlinkat, statx,
 };
 use rustix::process::geteuid;
 
@@ -93,6 +93,7 @@ fn read(path: &Path) -> io::Result<Properties> {
         owner: user(stat.stx_uid),
         group: group(stat.stx_gid),
         may_change: !is_link && may_change(geteuid().as_raw(), stat.stx_uid),
+        may_add: path.is_dir() && may_write(path),
         groups: own_groups().into_iter().map(group).collect(),
         read_only,
     })
@@ -110,6 +111,10 @@ fn kind(at: &OwnedFd, stat: &Statx) -> io::Result<PathKind> {
         }
         _ => PathKind::Special,
     })
+}
+
+fn may_write(path: &Path) -> bool {
+    accessat(CWD, path, Access::WRITE_OK, AtFlags::EACCESS).is_ok()
 }
 
 const fn may_change(user: u32, owner: u32) -> bool {

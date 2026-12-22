@@ -236,6 +236,7 @@ mod tests {
             owner: account.clone(),
             group: account,
             may_change: true,
+            may_add: false,
             groups: Vec::new(),
             read_only: None,
         })

@@ -9,6 +9,7 @@ use nova_files_test_folder::TestFolder;
 
 const PRIVATE_FILE: u32 = 0o640;
 const STICKY_FOLDER: u32 = 0o1700;
+const READ_ONLY_FOLDER: u32 = 0o500;
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 
 const ID: PropertiesId = PropertiesId(7);
@@ -177,4 +178,24 @@ fn an_answer_comes_from_a_thread_of_its_own() {
         }
         other => panic!("unexpected {other:?}"),
     }
+}
+
+#[test]
+fn only_a_folder_the_user_may_write_to_takes_something_new() {
+    let folder = TestFolder::new("properties-may-add");
+    let (open, closed) = (folder.path().join("open"), folder.path().join("closed"));
+    for made in [&open, &closed] {
+        fs::create_dir(made).unwrap();
+    }
+    fs::set_permissions(&closed, Permissions::from_mode(READ_ONLY_FOLDER)).unwrap();
+    let file = open.join("notes");
+    fs::write(&file, b"").unwrap();
+
+    let link = folder.path().join("link");
+    symlink(&open, &link).unwrap();
+
+    assert!(properties(&open).may_add);
+    assert!(properties(&link).may_add);
+    assert!(!properties(&file).may_add);
+    assert_eq!(properties(&closed).may_add, geteuid().is_root());
 }

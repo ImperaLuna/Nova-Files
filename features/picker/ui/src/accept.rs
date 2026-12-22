@@ -7,6 +7,7 @@ use nova_files_shell::typed::{self, Typed};
 
 use crate::Mode;
 use crate::part::{Jump, PickerPart, entry_at};
+use crate::problem::Problem;
 
 type Found = (EntryKind, EntryId, OsString);
 
@@ -231,7 +232,9 @@ impl PickerPart {
                     .filter(|entry| entry.kind == EntryKind::Folder)
                     .map(|entry| folder.join(&entry.name))
                     .collect();
-                if !picks.is_empty() {
+                if picks.is_empty() {
+                    self.fails(Problem::CantOpen, cx);
+                } else {
                     self.answer_all(picks, cx);
                 }
             }
@@ -240,8 +243,9 @@ impl PickerPart {
                     [entry] if entry.kind == EntryKind::Folder => Some(entry.name.clone()),
                     _ => None,
                 };
-                if let Some(name) = lone_folder {
-                    self.go(folder.join(name), cx);
+                match lone_folder {
+                    Some(name) => self.go(folder.join(name), cx),
+                    None => self.fails(Problem::NoSuchFile, cx),
                 }
             }
         }
@@ -254,8 +258,11 @@ impl PickerPart {
             (Mode::Files, EntryKind::File) => {
                 self.answer(folder.join(name), cx);
             }
+            (Mode::Save, EntryKind::File) if !self.takes_files(folder) => {
+                self.fails(Problem::CantSave, cx);
+            }
             (Mode::Save, EntryKind::File) => self.ask_over(folder, name, cx),
-            (Mode::Folders, EntryKind::File) => {}
+            (Mode::Folders, EntryKind::File) => self.fails(Problem::CantOpen, cx),
         }
     }
 
@@ -289,8 +296,16 @@ impl PickerPart {
     ) {
         let Some(pick) = &mut self.pick else { return };
         let before = pick.folder.replace(listing.path.clone());
-        let stayed =
-            before.as_ref() == Some(&listing.path) && pick.jump.is_none() && pick.recheck.is_none();
+        let same_folder = before.as_ref() == Some(&listing.path) && pick.jump.is_none();
+        let probing = pick
+            .recheck
+            .as_ref()
+            .is_some_and(|recheck| recheck.probe.is_some());
+        if same_folder && (probing || pick.conflict.is_some()) {
+            pick.copied = None;
+            return;
+        }
+        let stayed = same_folder && pick.recheck.is_none();
         if reordered || stayed {
             let text = pick.name.read(cx).text();
             let unchanged = pick
@@ -305,6 +320,7 @@ impl PickerPart {
             return;
         }
         pick.conflict = None;
+        pick.problem = None;
         let copied = pick.copied.take();
         let left_behind = pick.mode != Mode::Save
             && copied.is_some_and(|(_, copied)| copied == pick.name.read(cx).text());
@@ -343,6 +359,7 @@ impl PickerPart {
             .take()
             .filter(|jump| jump.folder == path && jump.fallback)
         else {
+            self.fails(Problem::CantOpen, cx);
             return;
         };
         let (Some(parent), Some(name)) = (jump.folder.parent(), jump.folder.file_name()) else {

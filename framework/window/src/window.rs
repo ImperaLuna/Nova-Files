@@ -221,6 +221,7 @@ impl MainWindow {
             CoreStatus::Gone
         };
         let events = Self::listen(events, cx);
+        let fallbacks = start::fallbacks(location, &home, opening.is_some());
         let (host, parts) = open_parts(connector, connection.clone(), &home, opening, cx);
         let mut window = Self {
             status,
@@ -255,7 +256,7 @@ impl MainWindow {
             shown_order: Order::default(),
             core_moved: false,
             next_listing: 0,
-            fallbacks: vec![PathBuf::from(ROOT_FOLDER), home.clone()],
+            fallbacks,
             falling_back: false,
             home,
             history: History::default(),

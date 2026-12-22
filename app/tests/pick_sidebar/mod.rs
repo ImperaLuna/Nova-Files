@@ -56,3 +56,14 @@ async fn a_save_on_projects_waits_for_a_folder(cx: &mut TestAppContext) {
     assert!(answers.try_recv().is_err());
     assert!(!closed(cx));
 }
+
+#[gpui::test]
+async fn a_picker_leaves_the_trash_out(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    fs::create_dir_all(tree.path().join(".local/share/Trash/files")).unwrap();
+    let (_view, cx, _answers) = picker(cx, &tree, tree.path(), FILES).await;
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("place-projects").is_some());
+    assert!(cx.debug_bounds("place-trash").is_none());
+}

@@ -360,7 +360,7 @@ impl Part for TrashPart {
                 .then(|| (Icon::Trash, SharedString::new_static(EMPTY_LABEL)))
         });
         slots.sidebar(SidebarAt::Places, |part, scene, _| {
-            let Some(folder) = part.folder.clone() else {
+            let Some(folder) = part.folder.clone().filter(|_| !scene.picker) else {
                 return Vec::new();
             };
             let number = part
