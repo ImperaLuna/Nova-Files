@@ -7,6 +7,7 @@ use nova_files_shell::typed::{self, Typed};
 
 use crate::Mode;
 use crate::part::{Jump, PickerPart, entry_at};
+use crate::problem::Problem;
 
 type Found = (EntryKind, EntryId, OsString);
 
@@ -231,7 +232,9 @@ impl PickerPart {
                     .filter(|entry| entry.kind == EntryKind::Folder)
                     .map(|entry| folder.join(&entry.name))
                     .collect();
-                if !picks.is_empty() {
+                if picks.is_empty() {
+                    self.fails(Problem::CantOpen, cx);
+                } else {
                     self.answer_all(picks, cx);
                 }
             }
@@ -240,8 +243,9 @@ impl PickerPart {
                     [entry] if entry.kind == EntryKind::Folder => Some(entry.name.clone()),
                     _ => None,
                 };
-                if let Some(name) = lone_folder {
-                    self.go(folder.join(name), cx);
+                match lone_folder {
+                    Some(name) => self.go(folder.join(name), cx),
+                    None => self.fails(Problem::NoSuchFile, cx),
                 }
             }
         }
@@ -305,6 +309,7 @@ impl PickerPart {
             return;
         }
         pick.conflict = None;
+        pick.problem = None;
         let copied = pick.copied.take();
         let left_behind = pick.mode != Mode::Save
             && copied.is_some_and(|(_, copied)| copied == pick.name.read(cx).text());
@@ -343,6 +348,7 @@ impl PickerPart {
             .take()
             .filter(|jump| jump.folder == path && jump.fallback)
         else {
+            self.fails(Problem::CantOpen, cx);
             return;
         };
         let (Some(parent), Some(name)) = (jump.folder.parent(), jump.folder.file_name()) else {

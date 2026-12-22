@@ -3,10 +3,17 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
 use gpui::Context;
+use nova_files_api::Unreadable;
 use nova_files_api::numbered::{Naming, first_numbered};
 use nova_files_properties_api::{Command, PropertiesId};
 
-use crate::part::{Conflict, PickerPart, Recheck};
+use nova_files_shell::Allow;
+
+use crate::part::{Conflict, PickerPart, Probe, Probed, Recheck};
+use crate::problem::Problem;
+
+// https://man7.org/linux/man-pages/man7/path_resolution.7.html
+const LONGEST_NAME: usize = 255;
 
 impl PickerPart {
     pub(crate) fn save_new(&mut self, folder: &Path, name: OsString, cx: &mut Context<Self>) {
@@ -20,6 +27,14 @@ impl PickerPart {
         beside: Option<OsString>,
         cx: &mut Context<Self>,
     ) {
+        if name.len() > LONGEST_NAME {
+            self.fails(Problem::TooLong, cx);
+            return;
+        }
+        if !self.host.rules.for_folder(folder).allows(Allow::Change) {
+            self.fails(Problem::CantSave, cx);
+            return;
+        }
         self.go(folder.to_path_buf(), cx);
         if let Some(pick) = &mut self.pick {
             pick.recheck = Some(Recheck {
@@ -80,10 +95,10 @@ impl PickerPart {
             self.ask_over(&recheck.folder, over, cx);
             return;
         }
-        self.probe(recheck, cx);
+        self.probe(recheck, Probed::Name, cx);
     }
 
-    fn probe(&mut self, mut recheck: Recheck, cx: &Context<Self>) {
+    fn probe(&mut self, mut recheck: Recheck, of: Probed, cx: &Context<Self>) {
         let Some(id) = self
             .host
             .entries
@@ -93,31 +108,47 @@ impl PickerPart {
         else {
             return;
         };
-        let path = recheck.folder.join(&recheck.name);
+        let path = match of {
+            Probed::Name => recheck.folder.join(&recheck.name),
+            Probed::Folder => recheck.folder.clone(),
+        };
         let sent = self
             .host
             .link
             .send(Command::Properties { id, path })
             .is_ok();
         if let Some(pick) = self.pick.as_mut().filter(|_| sent) {
-            recheck.probe = Some(id);
+            recheck.probe = Some(Probe { id, of });
             pick.recheck = Some(recheck);
         }
     }
 
-    pub(crate) fn probed(&mut self, id: PropertiesId, missing: bool, cx: &mut Context<Self>) {
+    pub(crate) fn probed(
+        &mut self,
+        id: PropertiesId,
+        found: Result<bool, Unreadable>,
+        cx: &mut Context<Self>,
+    ) {
+        let waited = |recheck: &mut Recheck| recheck.probe.is_some_and(|probe| probe.id == id);
         let Some(recheck) = self
             .pick
             .as_mut()
-            .and_then(|pick| pick.recheck.take_if(|recheck| recheck.probe == Some(id)))
+            .and_then(|pick| pick.recheck.take_if(waited))
         else {
             return;
         };
-        if missing {
-            self.answer(recheck.folder.join(recheck.name), cx);
-        } else {
-            let over = recheck.beside.unwrap_or(recheck.name);
-            self.ask_over(&recheck.folder, over, cx);
+        match (recheck.probe.map(|probe| probe.of), found) {
+            (Some(Probed::Name), Err(Unreadable::Missing)) => {
+                self.probe(recheck, Probed::Folder, cx);
+            }
+            (Some(Probed::Name), Ok(_)) => {
+                let over = recheck.beside.unwrap_or(recheck.name);
+                self.ask_over(&recheck.folder, over, cx);
+            }
+            (Some(Probed::Folder), Ok(true)) => {
+                self.answer(recheck.folder.join(recheck.name), cx);
+            }
+            _ => self.fails(Problem::CantSave, cx),
         }
         cx.notify();
     }

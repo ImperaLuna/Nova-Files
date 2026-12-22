@@ -28,9 +28,8 @@ impl PickerPart {
     }
 }
 
-fn bar(pick: &Picking, enters: bool, cx: &Context<PickerPart>) -> impl IntoElement {
-    let colors = Colors::of(cx);
-    let name = div()
+fn name_box(pick: &Picking, colors: &Colors, cx: &Context<PickerPart>) -> impl IntoElement {
+    div()
         .debug_selector(|| "pick-name".to_owned())
         .flex()
         .flex_1()
@@ -53,12 +52,25 @@ fn bar(pick: &Picking, enters: bool, cx: &Context<PickerPart>) -> impl IntoEleme
                 cx.stop_propagation();
             }
         }))
-        .child(pick.name.clone());
+        .child(div().flex_1().min_w_0().child(pick.name.clone()))
+        .children(pick.problem.map(|problem| {
+            div()
+                .debug_selector(|| "pick-problem".to_owned())
+                .flex_none()
+                .pl(size::GAP)
+                .text_size(text::LABEL)
+                .text_color(colors.danger)
+                .child(problem.label())
+        }))
+}
+
+fn bar(pick: &Picking, enters: bool, cx: &Context<PickerPart>) -> impl IntoElement {
+    let colors = Colors::of(cx);
     let controls = div()
         .flex()
         .items_center()
         .gap(size::GAP)
-        .child(name)
+        .child(name_box(pick, &colors, cx))
         .children(filter_button(pick, cx))
         .child(
             button("pick-cancel", CANCEL_LABEL.into(), false, &colors)

@@ -7,13 +7,14 @@ use gpui::{
     Subscription,
 };
 use nova_files_api::numbered::stem;
-use nova_files_api::{Entry, EntryId, EntryKind, Listing, ListingId, Unreadable};
+use nova_files_api::{Entry, EntryId, EntryKind, Listing, ListingId};
 use nova_files_picker_api::{PickAnswer, PickId, PickKind, PickRequest};
 use nova_files_properties_api::{Event as PropertiesEvent, PropertiesId};
 use nova_files_shell::text::{TextField, TextFieldEvent};
 use nova_files_shell::typed;
 use nova_files_shell::{Click, ClickAnswer, Host, Location, Navigator, Part, SelectionMade, Slots};
 
+use crate::problem::Problem;
 use crate::size::{PICKER, PickerState};
 use crate::{Mode, filter, is_plain_name, names_text};
 
@@ -29,6 +30,7 @@ pub struct Picking {
     pub(crate) mode: Mode,
     pub(crate) name: Entity<TextField>,
     pub(crate) conflict: Option<Conflict>,
+    pub(crate) problem: Option<Problem>,
     pub(crate) jump: Option<Jump>,
     pub(crate) copied: Option<(Vec<EntryId>, String)>,
     pub(crate) placed: Option<OsString>,
@@ -57,7 +59,19 @@ pub struct Recheck {
     pub(crate) folder: PathBuf,
     pub(crate) name: OsString,
     pub(crate) beside: Option<OsString>,
-    pub(crate) probe: Option<PropertiesId>,
+    pub(crate) probe: Option<Probe>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Probe {
+    pub(crate) id: PropertiesId,
+    pub(crate) of: Probed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Probed {
+    Name,
+    Folder,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +101,7 @@ impl PickerPart {
                 TextFieldEvent::Changed => {
                     if let Some(pick) = &mut this.pick {
                         pick.conflict = None;
+                        pick.problem = None;
                         pick.recheck = None;
                         pick.jump = None;
                         pick.placed = None;
@@ -106,6 +121,7 @@ impl PickerPart {
             mode,
             name,
             conflict: None,
+            problem: None,
             jump: None,
             copied: None,
             placed,
@@ -165,6 +181,17 @@ impl PickerPart {
 
     pub fn conflict(&self) -> Option<&Conflict> {
         self.pick.as_ref()?.conflict.as_ref()
+    }
+
+    pub fn problem(&self) -> Option<Problem> {
+        self.pick.as_ref()?.problem
+    }
+
+    pub(crate) fn fails(&mut self, problem: Problem, cx: &mut Context<Self>) {
+        if let Some(pick) = &mut self.pick {
+            pick.problem = Some(problem);
+            cx.notify();
+        }
     }
 
     pub fn filter(&self) -> Option<usize> {
@@ -319,6 +346,7 @@ impl PickerPart {
             .map(|entry| (entry.id, entry.name.to_string_lossy().into_owned()))
             .collect();
         pick.conflict = None;
+        pick.problem = None;
         pick.recheck = None;
         pick.jump = None;
         if files.is_empty() && !ids.is_empty() && pick.mode == Mode::Save {
@@ -391,9 +419,11 @@ impl PickerPart {
 
     fn peeked(&mut self, event: &PropertiesEvent, cx: &mut Context<Self>) {
         match event {
-            PropertiesEvent::Properties { id, .. } => self.probed(*id, false, cx),
+            PropertiesEvent::Properties { id, properties } => {
+                self.probed(*id, Ok(properties.may_add), cx);
+            }
             PropertiesEvent::PropertiesUnreadable { id, reason, .. } => {
-                self.probed(*id, *reason == Unreadable::Missing, cx);
+                self.probed(*id, Err(*reason), cx);
             }
             PropertiesEvent::SizeMeasured { .. }
             | PropertiesEvent::SpaceMeasured { .. }

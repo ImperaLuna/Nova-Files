@@ -415,6 +415,7 @@ mod tests {
             owner: nobody.clone(),
             group: nobody,
             may_change: true,
+            may_add: false,
             groups: Vec::new(),
             read_only: Some(false),
         }

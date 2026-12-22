@@ -4,11 +4,13 @@ mod accept;
 mod bar;
 pub mod filter;
 mod part;
+mod problem;
 mod save;
 mod size;
 mod window;
 
 pub use part::{Conflict, PickerPart};
+pub use problem::Problem;
 pub use size::PickerState;
 pub use window::{PickOpening, PickWindow, closes};
 

@@ -9,6 +9,7 @@ mod pick_clicks;
 mod pick_filter;
 mod pick_keys;
 mod pick_names;
+mod pick_problems;
 mod pick_search;
 mod pick_several;
 mod pick_sidebar;

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use gpui::{App, Context, Entity, Window};
 use nova_files_api::{EntryId, ListingId};
 use nova_files_picker_api::{PickId, PickRequest};
-use nova_files_picker_ui::{PickOpening, PickerPart};
+use nova_files_picker_ui::{PickOpening, PickerPart, Problem};
 use nova_files_window::MainWindow;
 
 #[expect(dead_code, reason = "each test binary uses only some of these")]
@@ -18,6 +18,7 @@ pub trait Picking {
     fn pick_id(&self, cx: &App) -> Option<PickId>;
     fn pick_name(&self, cx: &App) -> Option<String>;
     fn pick_conflict(&self, cx: &App) -> Option<OsString>;
+    fn pick_problem(&self, cx: &App) -> Option<Problem>;
     fn pick_filter(&self, cx: &App) -> Option<usize>;
     fn pick_entry(&mut self, listing: ListingId, id: EntryId, cx: &mut Context<MainWindow>)
     -> bool;
@@ -41,6 +42,10 @@ impl Picking for MainWindow {
 
     fn pick_name(&self, cx: &App) -> Option<String> {
         self.part::<PickerPart>()?.read(cx).name(cx)
+    }
+
+    fn pick_problem(&self, cx: &App) -> Option<Problem> {
+        self.part::<PickerPart>()?.read(cx).problem()
     }
 
     fn pick_conflict(&self, cx: &App) -> Option<OsString> {
