@@ -317,7 +317,14 @@ impl PickerPart {
             pick.name.update(cx, |field, cx| {
                 field.set_text(&jump.name.to_string_lossy(), cx);
             });
-            pick.placed = Some(jump.name).filter(|name| !name.is_empty());
+            pick.placed = Some(jump.name.clone()).filter(|name| !name.is_empty());
+            let landed_on = Some(jump.name)
+                .filter(|name| !name.is_empty() && pick.mode != Mode::Folders)
+                .into_iter()
+                .collect();
+            self.host
+                .entries
+                .update(cx, |entries, cx| entries.select(landed_on, cx));
         }
         if let Some(recheck) = pick
             .recheck

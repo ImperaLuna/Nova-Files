@@ -215,3 +215,93 @@ async fn reading_the_folder_again_keeps_the_file_picked(cx: &mut TestAppContext)
         Some(picked(tree.path().join("notes.txt")))
     );
 }
+
+#[gpui::test]
+async fn a_typed_folder_already_on_screen_is_the_one_picked(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let (view, cx, answers) = picker(cx, &tree, tree.path(), FOLDERS).await;
+    click(cx, "entry-0");
+    click(cx, "pick-name");
+    cx.simulate_input("~/");
+    cx.simulate_keystrokes("enter");
+    view.condition::<WindowEvent>(cx, |view, _| !view.waiting())
+        .await;
+    cx.run_until_parked();
+    assert_eq!(selected(&view, cx), None);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        answers.try_recv().ok(),
+        Some(picked(tree.path().to_owned()))
+    );
+}
+
+#[gpui::test]
+async fn a_typed_file_on_screen_is_the_one_selected(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let (view, cx, _answers) = picker(cx, &tree, tree.path(), FILES).await;
+    click(cx, "entry-1");
+    click(cx, "pick-name");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("~/notes.txt");
+    cx.simulate_keystrokes("enter");
+    wait_for_name(&view, cx, "notes.txt").await;
+    cx.run_until_parked();
+    assert_eq!(selected(&view, cx), Some(vec![EntryId(2)]));
+}
+
+#[gpui::test]
+async fn a_folder_picker_lets_go_of_a_folder_when_a_file_beside_it_is_typed(
+    cx: &mut TestAppContext,
+) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let (view, cx, answers) = picker(cx, &tree, tree.path(), FOLDERS).await;
+    click(cx, "entry-0");
+    type_in_the_path_bar(cx, &tree.path().join("notes.txt"));
+    view.condition::<WindowEvent>(cx, |view, cx| {
+        !view.waiting() && view.path_field(cx).is_none()
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(selected(&view, cx), None);
+    click(cx, "pick-accept");
+    assert_eq!(
+        answers.try_recv().ok(),
+        Some(picked(tree.path().to_owned()))
+    );
+}
+
+#[gpui::test]
+async fn a_click_on_a_selected_folders_name_selects_it_again(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let (view, cx, answers) = picker(cx, &tree, tree.path(), save("report.txt")).await;
+    click(cx, "name-0");
+    cx.simulate_input("plan.txt");
+    click(cx, "name-0");
+    click(cx, "pick-accept");
+    wait_for_folder(&view, cx, &tree.path().join("Projects")).await;
+    assert!(answers.try_recv().is_err());
+}
+
+#[gpui::test]
+async fn a_hidden_file_typed_in_the_path_bar_takes_no_later_selection(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    fs::write(tree.path().join(".hidden.txt"), "").unwrap();
+    cx.update(nova_files_window::bind_window_keys);
+    let (view, cx, _answers) = picker(cx, &tree, &tree.path().join("Projects"), FILES).await;
+    type_in_the_path_bar(cx, &tree.path().join(".hidden.txt"));
+    wait_for_folder(&view, cx, tree.path()).await;
+    cx.run_until_parked();
+    click(cx, "entry-2");
+    cx.simulate_keystrokes("ctrl-h");
+    view.condition::<WindowEvent>(cx, |view, _| {
+        view.entry_names().contains(&".hidden.txt".to_owned())
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(name(&view, cx).as_deref(), Some("notes.txt"));
+}

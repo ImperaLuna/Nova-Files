@@ -491,3 +491,22 @@ async fn a_column_stops_growing_where_names_need_the_room(cx: &mut TestAppContex
     assert!(cx.debug_bounds("head-type").is_some());
     assert!(cx.debug_bounds("grip-type").is_some());
 }
+
+#[gpui::test]
+async fn a_column_dragged_narrower_drags_back(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = TempFolder::tree("column-grip");
+    let (view, cx) = window_on(cx, tree.path(), tree.path());
+    wait_for_folder(&view, cx, tree.path()).await;
+    cx.run_until_parked();
+    settings_read(&view, cx).await;
+    cx.simulate_resize(size(px(900.0), px(600.0)));
+    let width = |cx: &mut VisualTestContext| cx.debug_bounds("modified-0").unwrap().size.width;
+    cx.run_until_parked();
+    let before = width(cx);
+
+    drag_grip(cx, "grip-modified", 60.0);
+    assert_eq!(width(cx), before - px(60.0));
+    drag_grip(cx, "grip-modified", -60.0);
+    assert_eq!(width(cx), before);
+}

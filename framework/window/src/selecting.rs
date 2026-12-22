@@ -97,7 +97,7 @@ impl MainWindow {
         let plain = !held.control && !held.shift;
         let double = plain && event.click_count() == DOUBLE_CLICK;
         self.slow_rename = None;
-        if plain && event.click_count() == 1 && self.clicked_again(at, event) {
+        if plain && event.click_count() == 1 && self.clicked_again(at, event) && !self.picker() {
             self.rename_after_a_wait(window, cx);
             return;
         }

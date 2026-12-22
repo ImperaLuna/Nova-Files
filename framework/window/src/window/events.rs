@@ -43,6 +43,7 @@ impl MainWindow {
         self.history.arrived(&arrived);
         let reordered = same_folder && self.shown_order != self.asked_order;
         self.shown_order = self.asked_order;
+        let shows_here = self.picker() && self.shows_in(&listing.path);
         let shown = self
             .shown_selection(&listing)
             .filter(|shown| self.may_select(shown, &listing, cx));
@@ -55,7 +56,7 @@ impl MainWindow {
         self.search.reveal = None;
         let place = if same_folder { Place::Kept } else { Place::Top };
         self.listing_replaced(listing, place);
-        if !same_folder && self.picker() && !picks_shown {
+        if self.picker() && !picks_shown && (shows_here || !same_folder) {
             self.selection = None;
         }
         self.path_bar
@@ -66,7 +67,7 @@ impl MainWindow {
             self.scroll_to_entry(cursor, cx);
         }
         self.tell_parts_listed(reordered, cx);
-        if picks_shown {
+        if shows_here {
             self.host.entries.update(cx, Entries::selection_made);
         }
         cx.emit(WindowEvent::Opened(listing_path));
@@ -217,7 +218,7 @@ impl MainWindow {
             .unwrap_or_else(|| Location::from(path.as_path()));
         self.history.refused(&refused);
         if reason == Unreadable::NotAFolder && self.path_bar.read(cx).waits_for(id) {
-            self.show_in_folder(&path);
+            self.show_typed(&path);
             let asked = self.asked;
             self.path_bar.update(cx, |bar, cx| bar.going(asked, cx));
             cx.notify();

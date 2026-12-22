@@ -465,10 +465,18 @@ impl MainWindow {
         .children(grips)
     }
 
-    pub(crate) fn column_widths(&self, cx: &Context<Self>) -> ColumnWidths {
+    fn column_widths(&self, cx: &Context<Self>) -> ColumnWidths {
+        self.wanted_widths(cx)
+            .fitted(self.row_room, self.sorted_by())
+    }
+
+    pub(crate) fn sorted_by(&self) -> Option<SortKey> {
+        (!self.searching()).then(|| self.shown_order().key)
+    }
+
+    pub(crate) fn wanted_widths(&self, cx: &Context<Self>) -> ColumnWidths {
         let has_part = self.parts.column(&self.scene(cx), cx).is_some();
         let width = |part| self.width_of(part, cx);
-        let sorted = (!self.searching()).then(|| self.shown_order().key);
         ColumnWidths {
             part: has_part.then(|| width(Resizable::Part)),
             folder: self.shows_folders().then(|| width(Resizable::Folder)),
@@ -476,7 +484,6 @@ impl MainWindow {
             modified: Some(width(Resizable::Modified)),
             size: Some(width(Resizable::Size)),
         }
-        .fitted(self.row_room, sorted)
     }
 
     fn column_grips(&self, widths: ColumnWidths, cx: &Context<Self>) -> Vec<Stateful<Div>> {

@@ -36,8 +36,21 @@ impl ColumnWidths {
         self
     }
 
-    pub fn spare(&self, room: Pixels) -> Pixels {
-        (self.name_room(room) - NAME_NARROWEST).max(Pixels::ZERO)
+    pub fn spare(
+        mut self,
+        dragged: Option<SortKey>,
+        room: Pixels,
+        sorted: Option<SortKey>,
+    ) -> Pixels {
+        for key in GIVE_WAY {
+            if dragged == Some(key) {
+                break;
+            }
+            if sorted != Some(key) {
+                self.give_way(key);
+            }
+        }
+        self.name_room(room) - NAME_NARROWEST
     }
 
     fn name_room(&self, room: Pixels) -> Pixels {
@@ -92,6 +105,25 @@ mod tests {
         assert_eq!(fitted(616.0, None), (false, true, true));
         assert_eq!(fitted(616.0, Some(200.0)), (false, true, false));
         assert_eq!(fitted(440.0, Some(200.0)), (false, false, false));
+    }
+
+    #[test]
+    fn a_column_may_push_out_those_that_give_way_before_it() {
+        let room = px(616.0);
+        let spare = |dragged| widths(None).spare(dragged, room, None);
+        assert_eq!(spare(Some(SortKey::Kind)), px(-28.0));
+        assert_eq!(spare(Some(SortKey::Size)), px(126.0));
+        assert_eq!(spare(Some(SortKey::Modified)), px(232.0));
+        assert_eq!(widths(Some(200.0)).spare(None, room, None), px(182.0));
+    }
+
+    #[test]
+    fn a_column_as_wide_as_it_may_get_still_shows() {
+        let room = px(616.0);
+        let mut wide = widths(None);
+        let spare = wide.spare(Some(SortKey::Modified), room, None);
+        wide.modified = wide.modified.map(|width| width + spare);
+        assert_eq!(shown(wide.fitted(room, None)), (false, true, false));
     }
 
     #[test]
