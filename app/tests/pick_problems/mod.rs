@@ -121,7 +121,7 @@ async fn a_problem_stays_while_the_folder_is_read_again(cx: &mut TestAppContext)
     click(cx, "entry-2");
     cx.run_until_parked();
     assert!(name(&view, cx).is_some_and(|name| !name.is_empty()));
-    double_click(cx, "entry-0");
+    view.update(cx, |view, _| view.open(&closed));
     fails_with(&view, cx, Problem::CantOpen).await;
 
     fs::write(tree.path().join("one more.txt"), "").unwrap();

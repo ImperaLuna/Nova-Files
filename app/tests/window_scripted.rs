@@ -252,7 +252,7 @@ fn a_listing_dropped_after_the_refusal_reads_the_shown_one_again(cx: &mut TestAp
     answer_again(&view, cx, &core, again_id);
 }
 
-fn answer_again(view: &Entity<MainWindow>, cx: &mut VisualTestContext, core: &Core, id: ListingId) {
+fn answer_again(view: &Entity<MainWindow>, cx: &VisualTestContext, core: &Core, id: ListingId) {
     core.send(Event::FolderListed(Listing {
         id,
         path: PathBuf::from(SHOWN),

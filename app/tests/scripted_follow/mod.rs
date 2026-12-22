@@ -17,7 +17,7 @@ fn following(
     shown_with_details(cx, ENTRIES)
 }
 
-fn changed(cx: &mut VisualTestContext, core: &mut Core, id: ListingId) -> usize {
+fn changed(cx: &VisualTestContext, core: &mut Core, id: ListingId) -> usize {
     core.send(Event::FolderChanged(id));
     cx.run_until_parked();
     asks(core)
