@@ -307,7 +307,8 @@ pub mod size {
     pub const ICON_BUTTON: Pixels = px(34.0);
     pub const BUTTON_ICON: Pixels = px(19.0);
     pub const PATH_MIN_WIDTH: Pixels = px(150.0);
-    pub const PATH_FILL_MIN: Pixels = px(12.0);
+    pub const PATH_FILL_MIN: Pixels = px(44.0);
+    pub const PATH_END_MIN: Pixels = px(8.0);
     pub const PATH_FIELD_PAD: Pixels = px(10.0);
     pub const CRUMB_PAD: Pixels = px(9.0);
     pub const CRUMB_GAP: Pixels = px(7.0);
@@ -316,6 +317,7 @@ pub mod size {
     pub const SEPARATOR_HEIGHT: Pixels = px(26.0);
     pub const SEPARATOR_ICON: Pixels = px(11.0);
     pub const SEARCH_WIDTH: Pixels = px(220.0);
+    pub const PICKER_SEARCH_WIDTH: Pixels = px(180.0);
     pub const SEARCH_PAD: Pixels = px(12.0);
     pub const SEARCH_GAP: Pixels = px(9.0);
     pub const FOLDER_WIDTH: Pixels = px(200.0);

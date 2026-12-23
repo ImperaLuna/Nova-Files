@@ -137,12 +137,14 @@ impl SearchPart {
     }
 
     fn settle_typed_ahead(&mut self, window: &Window, cx: &App) {
-        let landed = self
-            .shown_field(cx)
-            .is_some_and(|field| field.focus_handle(cx).is_focused(window));
-        if landed {
+        if self.typing_here(window, cx) {
             self.typed_ahead = false;
         }
+    }
+
+    fn typing_here(&self, window: &Window, cx: &App) -> bool {
+        self.shown_field(cx)
+            .is_some_and(|field| field.focus_handle(cx).is_focused(window))
     }
 
     fn search_typed(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -244,9 +246,9 @@ impl Part for SearchPart {
         slots.sends::<Command>();
         slots.before(Self::focus_search);
         slots.key_down(Self::key_down);
-        slots.shrinking_bar_at(BarRank::FIRST, |part, _, window, cx| {
+        slots.shrinking_bar_at(BarRank::FIRST, |part, scene, window, cx| {
             part.settle_typed_ahead(window, cx);
-            Some(part.bar(cx))
+            Some(part.bar(scene, window, cx))
         });
         slots.path_chip_at(ChipRank::FIRST, Self::scope_chip);
         slots.overlay(Self::no_matches);

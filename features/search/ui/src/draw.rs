@@ -1,12 +1,13 @@
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    MouseDownEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _,
 };
-use nova_files_shell::Scene;
 use nova_files_shell::actions::CursorDown;
 use nova_files_shell::assets::Icon;
 use nova_files_shell::theme::{Colors, radius, size, text};
-use nova_files_shell::widgets::{capsule, icon};
+use nova_files_shell::widgets::{capsule, icon, square};
+use nova_files_shell::{Navigator, Scene};
 
 use crate::{Scope, SearchPart};
 
@@ -17,16 +18,30 @@ const NO_MATCHES: &str = "No matches";
 const CANT_SEARCH: &str = "Can't search";
 
 impl SearchPart {
-    pub(crate) fn bar(&self, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn bar(&self, scene: &Scene, window: &Window, cx: &Context<Self>) -> AnyElement {
         let colors = Colors::of(cx);
+        let idle = scene.picker && self.query(cx).is_empty();
+        if idle && !self.typing_here(window, cx) {
+            return open_button(&colors, cx).into_any_element();
+        }
+        let width = if scene.picker {
+            size::PICKER_SEARCH_WIDTH
+        } else {
+            size::SEARCH_WIDTH
+        };
         let capsule = capsule(&colors)
             .debug_selector(|| "search".to_owned())
             .flex_shrink_1()
-            .w(size::SEARCH_WIDTH)
+            .w(width)
             .px(size::SEARCH_PAD)
             .gap(size::SEARCH_GAP);
         let entity = cx.entity();
         self.search_box(capsule, &colors, &entity, cx)
+            .when(idle, |capsule| {
+                capsule.on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.host.nav.update(cx, Navigator::focus_list);
+                }))
+            })
             .into_any_element()
     }
 
@@ -145,6 +160,16 @@ impl SearchPart {
         let listing = entries.listing()?;
         (entries.searching() && listing.folders.is_some()).then(|| listing.entries.len())
     }
+}
+
+fn open_button(colors: &Colors, cx: &Context<SearchPart>) -> Div {
+    let button = square("search-open")
+        .cursor_pointer()
+        .hover(|button| button.bg(colors.hover))
+        .active(|button| button.bg(colors.press))
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.focus_box(cx)))
+        .child(icon(Icon::Search, size::BUTTON_ICON, colors.text_soft));
+    capsule(colors).px(size::CAPSULE_PAD).child(button)
 }
 
 fn match_label(found: usize) -> String {

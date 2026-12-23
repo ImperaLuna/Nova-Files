@@ -14,10 +14,7 @@ use crate::line::Line;
 use crate::location::Location;
 use crate::published::{KnownFolders, Published};
 
-pub use crumbs::{
-    Crumb, KEPT_AT_END, MOST_SHOWN, PageCrumbs, Shown, crumbs, folded, named, page_crumbs, shown,
-    under_home,
-};
+pub use crumbs::{Crumb, PageCrumbs, crumbs, named, page_crumbs, under_home};
 pub use draw::{BarInput, draw, menu_chip};
 pub use typing::{shown_path, typed_target};
 

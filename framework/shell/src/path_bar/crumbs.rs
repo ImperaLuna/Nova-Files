@@ -1,15 +1,12 @@
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
-use gpui::SharedString;
+use gpui::{Pixels, SharedString};
 
 use crate::assets::Icon;
 use crate::location::{Location, PageRef};
 use crate::published::KnownFolders;
 use crate::rules::FolderName;
-
-pub const MOST_SHOWN: usize = 5;
-pub const KEPT_AT_END: usize = 3;
 
 const ROOT_FOLDER: &str = "/";
 const HOME_LABEL: &str = "Home";
@@ -108,28 +105,26 @@ pub fn page_crumbs(page: &PageRef, home: &Path, known: &KnownFolders) -> Vec<Cru
     crumbs
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Shown {
-    Crumb(usize),
-    Folded(Range<usize>),
-}
-
-pub fn folded(count: usize) -> Option<Range<usize>> {
-    (count > MOST_SHOWN).then(|| 1..count - KEPT_AT_END)
-}
-
-pub fn shown(count: usize) -> Vec<Shown> {
-    let Some(hidden) = folded(count) else {
-        return (0..count).map(Shown::Crumb).collect();
-    };
-    let mut shown: Vec<Shown> = (0..hidden.start).map(Shown::Crumb).collect();
-    shown.push(Shown::Folded(hidden.clone()));
-    shown.extend((hidden.end..count).map(Shown::Crumb));
-    shown
+pub fn folded(widths: &[Pixels], more: Pixels, room: Pixels) -> Range<usize> {
+    let all: Pixels = widths.iter().copied().sum();
+    if all <= room || widths.len() < 2 {
+        return 0..0;
+    }
+    let last = widths.len() - 1;
+    let mut left = all + more;
+    for (index, width) in widths.iter().enumerate().take(last).skip(1) {
+        left -= *width;
+        if left <= room {
+            return 1..index + 1;
+        }
+    }
+    0..last
 }
 
 #[cfg(test)]
 mod tests {
+    use gpui::px;
+
     use super::*;
     use crate::published::KnownFolder;
 
@@ -225,27 +220,27 @@ mod tests {
         assert_eq!(found[2].folder(), Some(folder.as_path()));
     }
 
+    const WIDTHS: [Pixels; 5] = [px(60.0), px(80.0), px(90.0), px(40.0), px(70.0)];
+    const MORE: Pixels = px(30.0);
+
     #[test]
-    fn only_a_path_longer_than_five_folds_keeping_the_root_and_the_last_three() {
-        assert_eq!(folded(1), None);
-        assert_eq!(folded(MOST_SHOWN), None);
-        assert_eq!(folded(MOST_SHOWN + 1), Some(1..3));
-        assert_eq!(folded(9), Some(1..6));
+    fn a_path_with_room_shows_every_folder() {
+        assert_eq!(folded(&WIDTHS, MORE, px(340.0)), 0..0);
+        assert_eq!(folded(&[], MORE, px(10.0)), 0..0);
+        assert_eq!(folded(&[px(60.0)], MORE, px(10.0)), 0..0);
     }
 
     #[test]
-    fn a_folded_path_draws_the_root_then_the_fold_then_the_last_three() {
-        assert_eq!(shown(0), []);
-        assert_eq!(shown(2), [Shown::Crumb(0), Shown::Crumb(1)]);
-        assert_eq!(
-            shown(7),
-            [
-                Shown::Crumb(0),
-                Shown::Folded(1..4),
-                Shown::Crumb(4),
-                Shown::Crumb(5),
-                Shown::Crumb(6),
-            ]
-        );
+    fn the_folders_after_the_first_fold_one_by_one() {
+        assert_eq!(folded(&WIDTHS, MORE, px(339.0)), 1..2);
+        assert_eq!(folded(&WIDTHS, MORE, px(290.0)), 1..2);
+        assert_eq!(folded(&WIDTHS, MORE, px(289.0)), 1..3);
+        assert_eq!(folded(&WIDTHS, MORE, px(160.0)), 1..4);
+    }
+
+    #[test]
+    fn the_first_folds_too_when_only_the_last_has_room() {
+        assert_eq!(folded(&WIDTHS, MORE, px(159.0)), 0..4);
+        assert_eq!(folded(&[px(60.0), px(70.0)], MORE, px(100.0)), 0..1);
     }
 }

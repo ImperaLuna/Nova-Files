@@ -16,6 +16,7 @@ impl MainWindow {
             asks: self.asks_sent,
             crumbs: self.crumbs(cx),
             arrow_here: self.has_folders() && self.named_here().is_none(),
+            searching: self.searching(),
             chips: self.path_chips(colors, cx),
         };
         path_bar::draw(

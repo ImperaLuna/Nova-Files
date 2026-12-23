@@ -47,13 +47,49 @@ async fn a_click_puts_the_caret_in_the_search_box(cx: &mut TestAppContext) {
     let _watchdog = Watchdog::start();
     let tree = deep_tree();
     let (view, cx, _answers) = picker(cx, &tree, tree.path(), FILES).await;
-    click(cx, "search-box");
+    click(cx, "search-open");
     cx.simulate_input("deep");
     view.condition::<WindowEvent>(cx, |view, _| {
         view.searching() && view.entry_names() == ["deep.txt"]
     })
     .await;
     assert_eq!(name(&view, cx).as_deref(), Some(""));
+}
+
+fn search_open(cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    assert_ne!(
+        cx.debug_bounds("search-box").is_some(),
+        cx.debug_bounds("search-open").is_some()
+    );
+    cx.debug_bounds("search-box").is_some()
+}
+
+#[gpui::test]
+async fn search_gives_its_room_to_the_path_until_it_is_used(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    let (view, cx, _answers) = picker(cx, &tree, tree.path(), FILES).await;
+    assert!(!search_open(cx));
+    let wide = cx.debug_bounds("path").unwrap().size.width;
+
+    click(cx, "search-open");
+    assert!(search_open(cx));
+    assert!(cx.debug_bounds("path").unwrap().size.width < wide);
+    cx.simulate_keystrokes("escape");
+    assert!(!search_open(cx));
+
+    click(cx, "search-open");
+    assert!(search_open(cx));
+    click(cx, "entry-1");
+    assert!(!search_open(cx));
+
+    click(cx, "search-open");
+    cx.simulate_input("deep");
+    view.condition::<WindowEvent>(cx, |view, _| view.entry_names() == ["deep.txt"])
+        .await;
+    click(cx, "entry-0");
+    assert!(search_open(cx));
 }
 
 #[gpui::test]

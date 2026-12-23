@@ -328,6 +328,7 @@ async fn several_entries_add_up_files_and_folders_alike(cx: &mut TestAppContext)
     let (view, cx) = properties_window(cx, tree.path()).await;
     cx.simulate_keystrokes("ctrl-a");
     show_properties(&view, cx);
+    read_page(&view, cx).await;
     let size = measured(&view, cx).await;
     assert_eq!(size.bytes, 15);
     assert_eq!(size.files, 2);
