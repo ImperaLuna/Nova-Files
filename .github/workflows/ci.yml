@@ -1,103 +1,197 @@
-# CI: the same `nix flake check` that runs locally.
+# CI. This file is the same in Nova and Nova Files except for `PACKAGES`:
+# change both together.
 #
-# Both jobs are required checks, so they always run. The check waits for
-# the stack guard, then looks at what the pull request changes
-# (tools/ci-needs-run.sh) and, when nothing is there for it, reports
-# success in seconds without setting anything up.
+# A pull request runs two checks side by side, `lint` and `test`, and the
+# ruleset requires both. Together they build every flake check: `test` the
+# ones whose name ends in `tests`, `lint` all the others.
 #
-# A new push cancels the run it replaces, and a failed check cancels the
-# rest of its run. The Nix store comes from the GitHub Actions cache,
-# saved by runs on main, so a run only rebuilds what changed. Cachix
-# holds only what a PC downloads (release-build.yml).
+# A pull request doesn't have to be up to date with main, so pull requests
+# never wait for each other. What two of them break only together shows on
+# main, which runs every check again after each merge.
+#
+# The Nix store lives in the GitHub Actions cache. Only main saves it: the
+# repository has 10 GB in all, and a pull request can read main's. It holds
+# every check main passed, so a pull request builds only what it changes.
+#
+# Once main passes, `release` builds what people install, pushes it to the
+# nova-de Cachix cache (a PC can't read the Actions cache) and moves the
+# `cached` branch, which PCs follow. A commit that fails never reaches them.
 name: CI
 
 on:
   pull_request:
   push:
     branches: [main]
-
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  # Only pull request runs; every run on main finishes and fills the cache.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_dispatch:
 
 permissions:
   contents: read
-  # cache-nix-action deletes the caches it replaces, and "Stop the rest
-  # of the run" cancels the run.
-  actions: write
+
+env:
+  # The packages a PC installs.
+  PACKAGES: .#default
 
 jobs:
-  # A stacked pull request (base isn't main) may change code only: docs,
-  # agent rules, CI and tooling go in their own pull request off main
-  # (tools/ci-stack-guard.sh has the list; tools/git-hooks/pre-push refuses
-  # such a push before it gets here). It takes seconds, and the other jobs
-  # wait for it, so a bad push never starts the long one.
-  stack-guard:
-    name: stack holds code only
+  checks:
+    name: ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(github.event_name == 'pull_request' && '["lint", "test"]' || '["main"]') }}
+    # A new push replaces the pull request's run. On main the running one
+    # finishes, so its store is saved, and only the newest waits.
+    concurrency:
+      group: ci-${{ github.event.pull_request.number || github.ref }}-${{ matrix.part }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    # Without a store to start from, every dependency builds.
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
-        if: github.event_name == 'pull_request' && github.base_ref != 'main'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The merge commit and its base parent, to diff against.
+          # A pull request's merge commit and its parent on main.
           fetch-depth: 2
-      - name: Check the changed files
-        if: github.event_name == 'pull_request' && github.base_ref != 'main'
-        env:
-          BASE: ${{ github.base_ref }}
-        # Files the branch got by merging main are let through, so main is
-        # fetched to compare against.
-        run: |
-          git fetch --no-tags --depth=1 origin main
-          git diff --no-renames --name-only -z HEAD^1 HEAD | tools/ci-stack-guard.sh "$BASE" FETCH_HEAD HEAD
-
-  check:
-    name: nix flake check
-    needs: stack-guard
-    runs-on: ubuntu-latest
-    # A normal run takes 2 to 17 minutes; a hung one stops here.
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          # The merge commit and its base parent, to see what changed.
-          fetch-depth: 2
-      - name: Look for changes to check
+          persist-credentials: false
+      - name: look for changes to check
         id: changes
-        run: tools/ci-needs-run.sh code
-      - name: Free disk space in the background
-        # The Nix store grows past the runner's free space only late in the
-        # build, by when the deletion is done, so nothing waits for it.
-        if: steps.changes.outputs.run == 'true'
-        run: tools/ci-free-disk.sh start
-      # Single-user Nix, so cache-nix-action can write the store it restores.
-      - uses: nixbuild/nix-quick-install-action@v35
-        if: steps.changes.outputs.run == 'true'
-      - uses: nix-community/cache-nix-action@v6
-        if: steps.changes.outputs.run == 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ $EVENT == pull_request ]]; then
+            changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
+            if [[ -n $changed ]] && ! grep -qvE '(\.md|^LICENSE|^\.gitignore)$' <<<"$changed"; then
+              echo "Only documents changed: nothing to check."
+              exit 0
+            fi
+          fi
+          echo "run=true" >>"$GITHUB_OUTPUT"
+      # The files the compiled dependencies come from.
+      - name: dependencies key
+        id: key
+        run: echo "dependencies=${{ hashFiles('flake.lock', '**/Cargo.lock', '**/Cargo.toml', '**/.cargo/config.toml', '**/*.nix') }}" >>"$GITHUB_OUTPUT"
+      - name: free disk space in the background
+        if: steps.changes.outputs.run
+        run: nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        if: steps.changes.outputs.run
         with:
-          primary-key: nix-check-${{ runner.os }}-${{ hashFiles('flake.lock', 'Cargo.lock', '**/Cargo.toml', '**/*.nix') }}
-          restore-prefixes-first-match: nix-check-${{ runner.os }}-
-          # Only main saves: a pull request's cache is visible to that pull
-          # request alone, and the repository holds 10 GB in all.
-          save: ${{ github.ref == 'refs/heads/main' }}
-          gc-max-store-size-linux: 10G
-          purge: true
-          purge-prefixes: nix-check-${{ runner.os }}-
-          purge-created: 0
-          purge-primary-key: never
-      - name: nix flake check
-        if: steps.changes.outputs.run == 'true'
-        run: nix flake check --print-build-logs
-      - name: Disk space left
-        if: steps.changes.outputs.run == 'true'
-        run: df -h /
-      - name: Stop the rest of the run
-        # One failed check already fails the pull request, so the rest of
-        # the run would only burn minutes. Cancelling the run stops it.
-        if: failure()
+          # Keep what the checks were built from (compilers, compiled
+          # dependencies) through the garbage collection before a save. A
+          # failed check prints the end of its log, where the errors are.
+          extra_nix_config: |
+            keep-outputs = true
+            keep-derivations = true
+            log-lines = 300
+      - name: restore the Nix store
+        if: steps.changes.outputs.run
+        uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: checks-${{ steps.key.outputs.dependencies }}-${{ github.sha }}
+          restore-prefixes-first-match: |
+            checks-${{ steps.key.outputs.dependencies }}-
+            checks-
+      # What the checks don't build: the dev shells and modules evaluate.
+      - name: evaluate the flake
+        if: steps.changes.outputs.run && matrix.part != 'test'
+        run: nix flake check --no-build
+      - name: check
+        if: steps.changes.outputs.run
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          checks=.#checks.x86_64-linux
+          # On its own line, so a flake that doesn't evaluate fails here.
+          names=$(nix eval --raw "$checks" --apply 'c: toString (builtins.attrNames c)')
+          targets=()
+          for name in $names; do
+            part=lint
+            [[ $name == *tests ]] && part=test
+            [[ $PART == "$part" || $PART == main ]] && targets+=("$checks.$name")
+          done
+          if ((${#targets[@]} == 0)); then
+            echo "::error::no checks to run for $PART"
+            exit 1
+          fi
+          # The links keep the results through the garbage collection.
+          nix build --keep-going --out-link "$RUNNER_TEMP/checks/result" "${targets[@]}"
+      - name: drop what the checks didn't use
+        if: github.ref == 'refs/heads/main'
+        run: nix store gc
+      - name: save the Nix store
+        if: github.ref == 'refs/heads/main'
+        uses: nix-community/cache-nix-action/save@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: checks-${{ steps.key.outputs.dependencies }}-${{ github.sha }}
+
+  release:
+    name: release
+    needs: checks
+    if: github.ref == 'refs/heads/main'
+    # The running build finishes and only the newest waits, so `cached` keeps
+    # moving while merges come in.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      # To move the `cached` branch.
+      contents: write
+    env:
+      CACHIX_CACHE: nova-de
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The files the compiled dependencies come from.
+      - name: dependencies key
+        id: key
+        run: echo "dependencies=${{ hashFiles('flake.lock', '**/Cargo.lock', '**/Cargo.toml', '**/.cargo/config.toml', '**/*.nix') }}" >>"$GITHUB_OUTPUT"
+      - name: free disk space in the background
+        run: nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          extra_nix_config: |
+            keep-outputs = true
+            keep-derivations = true
+      # Holds the dependencies compiled with release optimization, so it is
+      # saved only when those change.
+      - name: restore the Nix store
+        id: cache
+        uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: release-${{ steps.key.outputs.dependencies }}
+          restore-prefixes-first-match: release-
+      - name: build
+        run: nix build --out-link "$RUNNER_TEMP/release/result" $PACKAGES
+      - name: package size
+        run: nix path-info --size --closure-size --human-readable "$RUNNER_TEMP"/release/result*
+      # After the build: a package Cachix already has would come without its
+      # dependencies, and the store saved below needs those.
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: ${{ env.CACHIX_CACHE }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: true
+      # The packages only: every compiled crate would fill Cachix, and it
+      # would drop older versions sooner.
+      - name: push to Cachix
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: cachix push "$CACHIX_CACHE" "$RUNNER_TEMP"/release/result*
+      - name: move the cached branch to this commit
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+        run: |
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/cached" \
+            -f sha="$GITHUB_SHA" -F force=false ||
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref=refs/heads/cached -f sha="$GITHUB_SHA"
+      - name: drop what the build didn't use
+        if: steps.cache.outputs.hit-primary-key != 'true'
+        run: nix store gc
+      - name: save the Nix store
+        if: steps.cache.outputs.hit-primary-key != 'true'
+        uses: nix-community/cache-nix-action/save@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: release-${{ steps.key.outputs.dependencies }}

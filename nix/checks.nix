@@ -7,7 +7,6 @@
 {
   pkgs,
   build,
-  advisory-db,
 }:
 let
   inherit (build) craneLib ciArgs ciArtifacts;
@@ -47,14 +46,6 @@ let
         touch $out
       '';
 
-  # cargo-deny reads its advisory database from a git checkout under
-  # $CARGO_HOME/advisory-dbs, in a folder named after the database URL.
-  # The sandbox has no network, so the pinned `advisory-db` input is copied
-  # there and committed with the input's own date, which cargo-deny uses to
-  # judge staleness: once the pin is 90 days old the check fails until
-  # `nix flake update advisory-db` refreshes it. If cargo-deny renames the
-  # folder, the check fails trying to fetch; update the name below.
-  advisoryDbFolder = "advisory-db-3157b0e258782691";
 in
 {
   package = build.ciPackage;
@@ -70,7 +61,7 @@ in
 
   fmt = craneLib.cargoFmt { inherit (ciArgs) src pname version; };
 
-  nextest = craneLib.cargoNextest (
+  tests = craneLib.cargoNextest (
     ciArgs
     // {
       cargoArtifacts = ciArtifacts;
@@ -85,23 +76,12 @@ in
     }
   );
 
+  # Advisories have a weekly workflow of their own.
   deny = craneLib.cargoDeny (
     ciArgs
     // {
-      cargoDenyChecks = "advisories bans licenses sources";
+      cargoDenyChecks = "bans licenses sources";
       cargoDenyExtraArgs = "--offline";
-      nativeBuildInputs = [ pkgs.git ];
-      preBuild = ''
-        db=$CARGO_HOME/advisory-dbs/${advisoryDbFolder}
-        mkdir -p "$db"
-        cp -r ${advisory-db}/. "$db"
-        chmod -R u+w "$db"
-        export GIT_AUTHOR_DATE=@${toString advisory-db.lastModified}
-        export GIT_COMMITTER_DATE=$GIT_AUTHOR_DATE
-        git -C "$db" init --quiet
-        git -C "$db" add --all
-        git -C "$db" -c user.name=nix -c user.email=nix@localhost commit --quiet --message advisory-db
-      '';
     }
   );
 

@@ -1,0 +1,36 @@
+# Checks the dependencies against RustSec's newest advisories every week.
+# It isn't part of CI, so a new advisory never blocks a pull request that has
+# nothing to do with it. GitHub mails the maintainer when it fails.
+#
+# This file is the same in Nova and Nova Files except for `MANIFESTS`.
+name: Advisories
+
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MANIFESTS: Cargo.toml
+
+jobs:
+  advisories:
+    name: cargo-deny advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - name: cargo deny check advisories
+        run: |
+          status=0
+          for manifest in $MANIFESTS; do
+            nix shell --inputs-from . nixpkgs#cargo nixpkgs#cargo-deny --command \
+              cargo deny --manifest-path "$manifest" check advisories || status=1
+          done
+          exit $status

@@ -1,4 +1,7 @@
 # A test that hangs fails here instead of holding CI until its job timeout,
-# so tests never need to assert how long something took.
+# so tests never need to assert how long something took. Every test runs, and
+# the output of those that fail comes at the end of the log.
 [profile.default]
 slow-timeout = { period = "120s", terminate-after = 5 }
+fail-fast = false
+failure-output = "final"

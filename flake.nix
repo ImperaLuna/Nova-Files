@@ -10,10 +10,6 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     crane.url = "github:ipetkov/crane";
-    advisory-db = {
-      url = "github:rustsec/advisory-db";
-      flake = false;
-    };
   };
 
   outputs =
@@ -21,7 +17,6 @@
       self,
       nixpkgs,
       crane,
-      advisory-db,
     }:
     let
       systems = [
@@ -51,7 +46,7 @@
       checks = forEachSystem (
         system: pkgs:
         import ./nix/checks.nix {
-          inherit pkgs advisory-db;
+          inherit pkgs;
           build = build.${system};
         }
       );
