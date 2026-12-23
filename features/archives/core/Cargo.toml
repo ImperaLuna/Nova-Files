@@ -5,7 +5,7 @@
 # open it, and takes what it made back to the Trash.
 #
 # Allowed outside crates:
-# - chrono
+# - jiff
 # - rustix
 #
 # Allowed workspace crates:
@@ -31,7 +31,7 @@ workspace = true
 
 [dependencies]
 # Local time for the dates an archive lists.
-chrono = "0.4.45"
+jiff.workspace = true
 # Talks to the helper process: pidfds, polling its pipes, signals.
 rustix = { version = "1.1.6", default-features = false, features = ["event", "fs", "process", "std", "time"] }
 nova-files-api.workspace = true

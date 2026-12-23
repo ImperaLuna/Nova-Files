@@ -5,7 +5,8 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::Path;
 
-use chrono::{Datelike as _, Timelike as _};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use zip::write::{FullFileOptions, ZipWriter};
 use zip::{AesMode, CompressionMethod};
 
@@ -63,6 +64,7 @@ pub struct Recipe<'a> {
     pub packing: Packing,
     pub level: Level,
     pub password: Option<&'a str>,
+    pub zone: &'a TimeZone,
 }
 
 pub fn compress(
@@ -224,7 +226,7 @@ fn zip_all(
             let kind = metadata.file_type();
             let mode = metadata.permissions().mode() & PERMISSION_BITS;
             let base = FullFileOptions::default()
-                .last_modified_time(dos_time(metadata.mtime()))
+                .last_modified_time(dos_time(metadata.mtime(), recipe.zone))
                 .with_extended_timestamp(u32::try_from(metadata.mtime()).ok(), None, None)
                 .map_err(|error| Stopped::Write(io::Error::other(error)))?;
             let base = match password {
@@ -288,19 +290,27 @@ fn copy(from: &mut impl Read, to: &mut impl Write) -> Result<u64, Stopped> {
     }
 }
 
-fn dos_time(seconds: i64) -> zip::DateTime {
-    chrono::DateTime::from_timestamp(seconds, 0)
-        .map(|time| time.with_timezone(&chrono::Local).naive_local())
-        .and_then(|wall| {
-            zip::DateTime::from_date_and_time(
-                u16::try_from(wall.year()).ok()?,
-                u8::try_from(wall.month()).ok()?,
-                u8::try_from(wall.day()).ok()?,
-                u8::try_from(wall.hour()).ok()?,
-                u8::try_from(wall.minute()).ok()?,
-                u8::try_from(wall.second()).ok()?,
-            )
-            .ok()
-        })
+fn dos_time(seconds: i64, zone: &TimeZone) -> zip::DateTime {
+    Timestamp::from_second(seconds)
+        .ok()
+        .and_then(|time| zip::DateTime::try_from(zone.to_datetime(time)).ok())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dos_times_are_written_in_the_zone() {
+        let zone = TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap();
+        let written = |time: &str| {
+            let time: Timestamp = time.parse().unwrap();
+            dos_time(time.as_second(), &zone).to_string()
+        };
+        assert_eq!(written("2024-01-05T13:00:00Z"), "2024-01-05 08:00:00");
+        assert_eq!(written("2024-07-05T12:00:00Z"), "2024-07-05 08:00:00");
+        assert_eq!(dos_time(0, &zone), zip::DateTime::default());
+        assert_eq!(dos_time(i64::MAX, &zone), zip::DateTime::default());
+    }
 }

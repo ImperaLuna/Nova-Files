@@ -1,6 +1,7 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
-use chrono::{DateTime, Local};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 
 pub const ITEM: &str = "item";
 pub const ITEMS: &str = "items";
@@ -35,17 +36,12 @@ pub fn size(bytes: u64) -> String {
 }
 
 pub fn modified(time: SystemTime) -> String {
-    let since_epoch = match time.duration_since(UNIX_EPOCH) {
-        Ok(after) => i64::try_from(after.as_secs()).ok(),
-        Err(before) => {
-            let before = before.duration();
-            let secs = before.as_secs() + u64::from(before.subsec_nanos() > 0);
-            i64::try_from(secs).ok().map(|secs| -secs)
-        }
-    };
-    since_epoch
-        .and_then(|secs| DateTime::from_timestamp(secs, 0))
-        .map(|time| time.with_timezone(&Local).format(DATE_FORMAT).to_string())
+    Timestamp::try_from(time)
+        .map(|time| {
+            time.to_zoned(TimeZone::system())
+                .strftime(DATE_FORMAT)
+                .to_string()
+        })
         .unwrap_or_default()
 }
 
@@ -59,7 +55,7 @@ pub fn count(number: usize, one: &str, many: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     use super::*;
 

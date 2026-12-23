@@ -4,7 +4,8 @@ use std::io::{self, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
-use chrono::TimeZone as _;
+use jiff::Timestamp;
+use jiff::tz::{Offset, TimeZone};
 use zip::ZipArchive;
 use zip::result::ZipError;
 
@@ -41,6 +42,7 @@ pub struct Target<'a> {
     pub into: Unpacking,
     pub folder: &'a Path,
     pub picked: &'a [OsString],
+    pub zone: &'a TimeZone,
 }
 
 struct Picked<'a>(Vec<Vec<&'a [u8]>>);
@@ -74,7 +76,7 @@ pub fn extract(
         Ok(Some(Format::Zip)) => extract_zip(
             archive,
             (into, &picked),
-            seven.password,
+            (seven.password, target.zone),
             &mut Told::new(out),
         ),
         Ok(Some(Format::Tar(compression))) => tar_stream(archive, compression)
@@ -97,7 +99,7 @@ pub fn extract(
 fn extract_zip(
     archive: File,
     (mut into, picked): (Unpacking, &Picked<'_>),
-    password: Option<&[u8]>,
+    (password, zone): (Option<&[u8]>, &TimeZone),
     told: &mut Told<'_, impl Write>,
 ) -> Result<(), Stopped> {
     let mut archive = ZipArchive::new(BufReader::new(archive)).map_err(|_| Stopped::Read)?;
@@ -113,7 +115,7 @@ fn extract_zip(
         };
         let stamp = Stamp {
             mode,
-            modified: utc(modified, clock),
+            modified: utc(modified, clock, zone),
         };
         if kind == Kind::Folder {
             into.folder(&parts, stamp)?;
@@ -203,15 +205,42 @@ fn extract_tar(
     Ok(())
 }
 
-fn utc(seconds: i64, clock: Clock) -> i64 {
+fn utc(seconds: i64, clock: Clock, zone: &TimeZone) -> i64 {
     match clock {
         Clock::Utc => seconds,
-        Clock::Local => chrono::DateTime::from_timestamp(seconds, 0)
-            .and_then(|wall| {
-                chrono::Local
-                    .from_local_datetime(&wall.naive_utc())
-                    .earliest()
-            })
-            .map_or(seconds, |time| time.timestamp()),
+        Clock::Local => Timestamp::from_second(seconds)
+            .and_then(|time| zone.to_timestamp(Offset::UTC.to_datetime(time)))
+            .map_or(seconds, Timestamp::as_second),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::civil::date;
+
+    use super::*;
+
+    #[test]
+    fn local_times_are_read_in_the_zone() {
+        let zone = TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap();
+        let read = |wall: jiff::civil::DateTime| {
+            let seconds = Offset::UTC.to_timestamp(wall).unwrap().as_second();
+            let read = utc(seconds, Clock::Local, &zone);
+            Timestamp::from_second(read).unwrap().to_string()
+        };
+        assert_eq!(
+            read(date(2024, 1, 5).at(8, 0, 0, 0)),
+            "2024-01-05T13:00:00Z"
+        );
+        assert_eq!(
+            read(date(2024, 7, 5).at(8, 0, 0, 0)),
+            "2024-07-05T12:00:00Z"
+        );
+        let repeated = date(2024, 11, 3).at(1, 30, 0, 0);
+        assert_eq!(read(repeated), "2024-11-03T05:30:00Z");
+        let skipped = date(2024, 3, 10).at(2, 30, 0, 0);
+        assert_eq!(read(skipped), "2024-03-10T07:30:00Z");
+        assert_eq!(utc(i64::MAX, Clock::Local, &zone), i64::MAX);
+        assert_eq!(utc(5, Clock::Utc, &zone), 5);
     }
 }

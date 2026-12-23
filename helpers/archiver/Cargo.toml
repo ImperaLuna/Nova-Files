@@ -6,8 +6,8 @@
 #
 # Allowed outside crates:
 # - bzip2
-# - chrono
 # - flate2
+# - jiff
 # - landlock
 # - lzma-rust2
 # - rustix
@@ -30,11 +30,11 @@ workspace = true
 [dependencies]
 # Reads .tar.bz2. Pure Rust (libbz2-rs-sys), already in the lock under GPUI.
 bzip2 = "0.6"
-# Turns zip's calendar times into seconds, in the user's zone; the core
-# already builds it.
-chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 # Reads .tar.gz, every gzip member; zlib-rs is the pure Rust backend.
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+# Turns zip's calendar times into seconds, in the user's zone; the core
+# already builds it.
+jiff.workspace = true
 landlock = "0.4"
 # Reads and writes .tar.xz, in pure Rust.
 lzma-rust2 = { version = "0.25", default-features = false, features = ["encoder", "optimization", "std", "xz"] }
@@ -44,7 +44,7 @@ rustix = { version = "1.1.6", default-features = false, features = ["fs", "proce
 tar = { version = "0.4.46", default-features = false }
 # Reads zip archives: Deflate, Zstandard, bzip2 and xz entries, and AES or
 # the old ZipCrypto passwords.
-zip = { version = "9", default-features = false, features = ["aes-crypto", "bzip2", "chrono", "deflate-flate2-zlib-rs", "legacy-zip", "xz", "zstd"] }
+zip = { version = "9", default-features = false, features = ["aes-crypto", "bzip2", "deflate-flate2-zlib-rs", "jiff-02", "legacy-zip", "xz", "zstd"] }
 # Reads .tar.zst.
 zstd = { version = "0.14", default-features = false }
 
