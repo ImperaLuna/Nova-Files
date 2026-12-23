@@ -26,9 +26,7 @@ jobs:
           BRANCH: ${{ github.event.pull_request.head.ref }}
           REPO: ${{ github.repository }}
         run: |
-          # Open PRs that still use the branch, as their base (a stack built
-          # on it) or as their head (the same branch opened against another
-          # base). Query values go through -f so any branch name is safe.
+          # Query values go through -f so any branch name is safe.
           in_use=$(
             {
               gh api -X GET "repos/$REPO/pulls" -f state=open -f base="$BRANCH" --jq '.[].number'

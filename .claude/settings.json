@@ -1,7 +1,6 @@
 {
   "permissions": {
     "allow": [
-      "Bash(tools/pc-check.sh claude/*)",
       "Bash(git status*)",
       "Bash(git log *)",
       "Bash(git diff *)",

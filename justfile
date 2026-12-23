@@ -1,8 +1,7 @@
 # One command per job. Run them inside `nix develop`.
 #
 # Recipes that take `crate` run on the whole workspace when it's left out:
-# `just test` or `just test nova-files-jobs`. `just check` runs before every
-# push.
+# `just test` or `just test nova-files-jobs`. CI runs `just check`.
 
 # List the recipes.
 default:
@@ -11,7 +10,6 @@ default:
 # The checks CI runs, in the Nix sandbox.
 check:
     tools/capped.sh nix flake check
-    tools/local-pass.sh record check
 
 # Build one crate or the workspace.
 build crate="":

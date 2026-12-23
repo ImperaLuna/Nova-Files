@@ -163,42 +163,42 @@ that fails without it.
 Work inside `nix develop`. `just` lists one command per job (`just test`,
 `just clippy nova-files-jobs`); most take an optional crate.
 
-Every commit you push has passed `just check` (`nix flake check`) locally.
-It records its pass for that commit, and the pre-push hook refuses a commit
-without one. CI runs it again as the safety net.
-
-On the user's PC, run it as `tools/pc-check.sh <claude/branch> --push`: it
-takes the shared checkout's lock, caps CPU and memory, checks, pushes and
-switches back. `.claude/settings.json` lets that and routine git commands
-run without a prompt, so put fixes in new commits on the branch.
-
 For crash recovery, races and file operations, list the edge cases (a
 crash between steps, a link swapped in, two processes at once) and test them
 first.
 
-Before a pull request is marked ready, its thread starts one fresh reviewer
-agent. It gets the diff, the ticket text if there is one, and this file,
-not the thread's conversation or reasoning; it follows "Review guidelines"
-below. Its findings are claims: reproduce or trace each one before fixing
-it. Fix only findings that crash, lose or damage data, or that a user hits
-in normal use; list the rest under "Known gaps" in the PR body. One round
-per PR; a second round only after a fix that changed behaviour. A pull
-request that changes only docs needs no reviewer.
-
 Scratch output (results, logs, traces, scripts, dumps) goes in
-`.claude/<ticket>/` inside this checkout, never in the home folder. Work in
-the one checkout of each repo; don't clone extra copies.
+`.claude/<ticket>/` inside this checkout, never in the home folder.
 
-Every change goes through a pull request. Push with `git push`, never
-through GitHub's file API, so the repo's pre-push hook runs (`nix develop`
-turns it on; elsewhere run `git config core.hooksPath tools/git-hooks`); it
-checks the passes above and runs rustfmt and Clippy on the crates the push
-changes. A
-stacked pull request (base isn't main) changes code only: the crate
-folders (`app/`, `framework/`, `features/`, `fronts/`, `helpers/`),
-`data/`, `Cargo.toml` and `Cargo.lock`, without Markdown or
-lint configs.
-Everything else goes in its own pull request off main.
+## Pull requests
+
+Every change reaches `main` through its own pull request, on a branch off
+`origin/main` in its own worktree. A session that didn't start in one makes
+it: `git worktree add .claude/worktrees/<branch> -b <branch> origin/main`.
+Each pull request targets `main` and stands alone: work that needs another
+one's change goes into that pull request, or starts once it has merged.
+
+1. Test what you changed: `just test <crate>` and
+   `just clippy <crate>`, then `just fmt`. Leave the full `just check` to CI.
+2. Start one fresh reviewer agent, unless only docs changed. It gets the
+   diff, the ticket text if there is one, and this file, not the thread's
+   conversation or reasoning; it follows "Review guidelines" below. Its
+   findings are claims: reproduce or trace each one before fixing it. Fix
+   only findings that crash, lose or damage data, or that a user hits in
+   normal use; list the rest under "Known gaps" in the PR body. One round per
+   PR; a second round only after a fix that changed behaviour.
+3. Open the pull request and arm it: `gh pr merge <number> --squash --auto`.
+   GitHub merges it once `lint` and `test` pass. It doesn't have to be up
+   to date with `main`, so it never waits for another agent's.
+   A massive UI change (a view redone, things moved to new places) is the one
+   kind the maintainer verifies: leave it unarmed, and open its description
+   with what to verify and before and after screenshots. A new size, colour,
+   wording or a removed label is small: arm it.
+4. Stay with it until it has merged. When a check fails, fix it and push;
+   when it conflicts, merge `origin/main` into the branch and push.
+
+CI checks `main` again after every merge. While `main` is red, fixing it
+comes before other work, in a pull request of its own.
 
 ## Rules and their checks
 
@@ -224,7 +224,6 @@ Each rule above and what enforces it. "Review" means nothing does yet.
 | A bug fix comes with a test that fails without it | Review |
 | Tests use `TestFolder` and never assert measured time | `just test-code` (ast-grep rules in `tools/ast-grep/test-code`); nextest's timeout (`.config/nextest.toml`) |
 | No explaining text in UI | Review |
-| A stacked pull request changes code only | `tools/ci-stack-guard.sh` in CI |
 | framework/base and what framework/shell offers stay under their ceilings | `just framework-size` |
 | A pull request that grows the framework names it under "Shared part" | `tools/check-shared-part.sh` in CI (Shared part workflow) |
 | A link to the GPUI fork names the pinned commit | `just fork-links` |

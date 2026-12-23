@@ -82,6 +82,9 @@ let
   # linking. The release build is only for the package people install.
   ciArgs = commonArgs // {
     CARGO_PROFILE = "ci";
+    # Links the test binaries in half the time.
+    nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ pkgs.mold ];
+    NIX_CFLAGS_LINK = "-fuse-ld=mold";
   };
   ciArtifacts = craneLib.buildDepsOnly ciArgs;
 
