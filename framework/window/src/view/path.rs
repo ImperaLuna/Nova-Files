@@ -12,10 +12,11 @@ use nova_files_shell::Location;
 impl MainWindow {
     pub(super) fn path_bar(&self, colors: &Colors, cx: &Context<Self>) -> impl IntoElement {
         let input = BarInput {
-            on_screen: self.folder().map(Path::to_path_buf),
+            on_screen: self.place_in_bar(),
             asks: self.asks_sent,
             crumbs: self.crumbs(cx),
             arrow_here: self.has_folders() && self.named_here().is_none(),
+            searching: self.searching(),
             chips: self.path_chips(colors, cx),
         };
         path_bar::draw(
@@ -35,18 +36,21 @@ impl MainWindow {
     }
 
     pub fn path_menu_names(&self, cx: &gpui::App) -> Option<Vec<String>> {
-        self.path_bar.read(cx).menu_names(self.spot())
+        let on_screen = self.place_in_bar();
+        self.path_bar.read(cx).menu_names(Spot {
+            on_screen: on_screen.as_ref(),
+            asks: self.asks_sent,
+        })
     }
 
     pub fn path_field(&self, cx: &gpui::App) -> Option<gpui::Entity<TextField>> {
         self.path_bar.read(cx).field().cloned()
     }
 
-    fn spot(&self) -> Spot<'_> {
-        Spot {
-            on_screen: self.folder(),
-            asks: self.asks_sent,
-        }
+    fn place_in_bar(&self) -> Option<Location> {
+        self.folder()
+            .map(|folder| Location::Folder(folder.to_path_buf()))
+            .or_else(|| self.location().cloned())
     }
 
     fn crumb_drops(

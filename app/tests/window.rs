@@ -268,7 +268,7 @@ async fn unreadable_folder_leaves_the_window_where_it_was(cx: &mut TestAppContex
         })
     });
 
-    double_click(cx, "entry-0");
+    view.update(cx, |view, _| view.open(&gone));
     let seen = Rc::clone(&refused);
     view.condition::<WindowEvent>(cx, move |_, _| !seen.borrow().is_empty())
         .await;

@@ -47,13 +47,95 @@ async fn a_click_puts_the_caret_in_the_search_box(cx: &mut TestAppContext) {
     let _watchdog = Watchdog::start();
     let tree = deep_tree();
     let (view, cx, _answers) = picker(cx, &tree, tree.path(), FILES).await;
-    click(cx, "search-box");
+    click(cx, "search-open");
     cx.simulate_input("deep");
     view.condition::<WindowEvent>(cx, |view, _| {
         view.searching() && view.entry_names() == ["deep.txt"]
     })
     .await;
     assert_eq!(name(&view, cx).as_deref(), Some(""));
+}
+
+fn search_open(cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    assert_ne!(
+        cx.debug_bounds("search-box").is_some(),
+        cx.debug_bounds("search-open").is_some()
+    );
+    cx.debug_bounds("search-box").is_some()
+}
+
+#[gpui::test]
+async fn search_gives_its_room_to_the_path_until_it_is_used(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    let (view, cx, _answers) = picker(cx, &tree, tree.path(), FILES).await;
+    assert!(!search_open(cx));
+    let wide = cx.debug_bounds("path").unwrap().size.width;
+
+    click(cx, "search-open");
+    assert!(search_open(cx));
+    assert!(cx.debug_bounds("path").unwrap().size.width < wide);
+    cx.simulate_keystrokes("escape");
+    assert!(!search_open(cx));
+
+    click(cx, "search-open");
+    assert!(search_open(cx));
+    click(cx, "entry-1");
+    assert!(!search_open(cx));
+
+    click(cx, "search-open");
+    cx.simulate_input("deep");
+    view.condition::<WindowEvent>(cx, |view, _| view.entry_names() == ["deep.txt"])
+        .await;
+    click(cx, "entry-0");
+    assert!(search_open(cx));
+}
+
+#[gpui::test]
+async fn a_press_on_the_path_works_while_the_empty_search_is_open(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    cx.update(nova_files_window::bind_window_keys);
+    let nova = tree.path().join("Projects/nova");
+    let (view, cx, _answers) = picker(cx, &tree, &nova, FILES).await;
+    cx.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(600.0)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("crumb-more").is_none());
+
+    click(cx, "search-open");
+    cx.run_until_parked();
+    click(cx, "crumb-more");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("path-menu").is_some());
+    assert!(!search_open(cx));
+    click(cx, "crumb-more");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("path-menu").is_none());
+
+    click(cx, "search-open");
+    click(cx, "path-fill");
+    cx.run_until_parked();
+    let field = view.read_with(cx, MainWindow::path_field).unwrap();
+    cx.simulate_input("typed");
+    assert_eq!(
+        field.read_with(cx, |field, _| field.text().to_owned()),
+        "typed"
+    );
+}
+
+#[gpui::test]
+async fn leaving_a_search_for_a_folder_closes_its_box(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = deep_tree();
+    cx.update(nova_files_window::bind_window_keys);
+    let nova = tree.path().join("Projects/nova");
+    let (view, cx, _answers) = picker(cx, &tree, &nova, FILES).await;
+    search_for(&view, cx, "deep").await;
+    assert!(search_open(cx));
+    view.update(cx, |view, _| view.open(tree.path()));
+    wait_for_folder(&view, cx, tree.path()).await;
+    assert!(!search_open(cx));
 }
 
 #[gpui::test]

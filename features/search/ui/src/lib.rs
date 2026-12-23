@@ -121,6 +121,20 @@ impl SearchPart {
         self.host.entries.update(cx, Entries::take_back);
     }
 
+    fn left(&mut self, cx: &mut Context<Self>) {
+        let went_elsewhere = !self.query(cx).is_empty();
+        self.clear(cx);
+        if went_elsewhere && self.host.entries.read(cx).picker() {
+            self.host.nav.update(cx, Navigator::focus_list);
+        }
+    }
+
+    pub(crate) fn leave_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.query(cx).is_empty() && self.typing_here(window, cx) {
+            self.host.nav.update(cx, Navigator::focus_list);
+        }
+    }
+
     fn clear(&mut self, cx: &mut Context<Self>) {
         let field = self.field(cx);
         field.update(cx, |field, cx| field.set_text("", cx));
@@ -137,12 +151,14 @@ impl SearchPart {
     }
 
     fn settle_typed_ahead(&mut self, window: &Window, cx: &App) {
-        let landed = self
-            .shown_field(cx)
-            .is_some_and(|field| field.focus_handle(cx).is_focused(window));
-        if landed {
+        if self.typing_here(window, cx) {
             self.typed_ahead = false;
         }
+    }
+
+    fn typing_here(&self, window: &Window, cx: &App) -> bool {
+        self.shown_field(cx)
+            .is_some_and(|field| field.focus_handle(cx).is_focused(window))
     }
 
     fn search_typed(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -217,7 +233,7 @@ fn new_search(cx: &mut Context<SearchPart>) -> TabSearch {
 impl Part for SearchPart {
     fn open(host: &Host, cx: &mut Context<Self>) -> Self {
         let watching = vec![
-            cx.subscribe(&host.entries, |part, _, _: &OverLeft, cx| part.clear(cx)),
+            cx.subscribe(&host.entries, |part, _, _: &OverLeft, cx| part.left(cx)),
             cx.subscribe(&host.nav, |part, _, event: &NavEvent, cx| match event {
                 NavEvent::TabShown(tab) => {
                     part.tabs.or_insert_with(*tab, || new_search(cx));
@@ -244,9 +260,9 @@ impl Part for SearchPart {
         slots.sends::<Command>();
         slots.before(Self::focus_search);
         slots.key_down(Self::key_down);
-        slots.shrinking_bar_at(BarRank::FIRST, |part, _, window, cx| {
+        slots.shrinking_bar_at(BarRank::FIRST, |part, scene, window, cx| {
             part.settle_typed_ahead(window, cx);
-            Some(part.bar(cx))
+            Some(part.bar(scene, window, cx))
         });
         slots.path_chip_at(ChipRank::FIRST, Self::scope_chip);
         slots.overlay(Self::no_matches);
