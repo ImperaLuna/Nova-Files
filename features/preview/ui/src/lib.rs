@@ -589,6 +589,14 @@ impl PreviewPart {
             release(picture, cx);
             return;
         };
+        if open
+            .shown
+            .as_ref()
+            .is_some_and(|shown| shown.reads_as(open.entry, preview.as_deref()))
+        {
+            self.ask_pictures(id, cx);
+            return;
+        }
         let code = match preview.as_deref().map(|preview| &preview.content) {
             Some(
                 PreviewContent::Code { text, runs, .. }

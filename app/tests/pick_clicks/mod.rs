@@ -252,6 +252,25 @@ async fn a_typed_file_on_screen_is_the_one_selected(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn a_name_marked_to_be_typed_over_stays_marked_when_the_list_changes(
+    cx: &mut TestAppContext,
+) {
+    let _watchdog = Watchdog::start();
+    let tree = picker_tree();
+    let (view, cx, _answers) = picker(cx, &tree, tree.path(), FILES).await;
+    let count = view.read_with(cx, |view, _| view.entry_names().len());
+    click(cx, "entry-1");
+    click(cx, "pick-name");
+    cx.simulate_keystrokes("ctrl-a");
+    fs::write(tree.path().join("one more.txt"), "").unwrap();
+    view.condition::<WindowEvent>(cx, move |view, _| view.entry_names().len() > count)
+        .await;
+    cx.run_until_parked();
+    cx.simulate_input("typed");
+    assert_eq!(name(&view, cx).as_deref(), Some("typed"));
+}
+
+#[gpui::test]
 async fn a_folder_picker_lets_go_of_a_folder_when_a_file_beside_it_is_typed(
     cx: &mut TestAppContext,
 ) {

@@ -1,6 +1,12 @@
 use gpui::{Bounds, Modifiers, MouseButton, Pixels};
+use nova_files_preview_api::markdown::{Block, Inline, Look, Span};
+use nova_files_preview_api::{
+    Command as PreviewCommand, Event as PreviewEvent, Preview, PreviewContent,
+};
 
 use super::*;
+
+const LINKED: &str = "https://example.com/";
 
 fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
     cx.run_until_parked();
@@ -59,6 +65,19 @@ fn a_change_during_a_rename_is_read_once_it_is_done(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert_eq!(asks(&mut core), 1);
+}
+
+#[gpui::test]
+fn a_change_between_press_and_release_leaves_the_click_alone(cx: &mut TestAppContext) {
+    let (view, cx, mut core, id) = following(cx);
+    let at = bounds(cx, "name-1").center();
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    assert_eq!(changed(cx, &mut core, id), 0);
+    let_go(cx, at);
+    assert_eq!(asks(&mut core), 1);
+    assert_eq!(view.read_with(cx, |view, _| view.selected_names()), ["1"]);
 }
 
 #[gpui::test]
@@ -124,4 +143,60 @@ fn sizes_and_dates_stay_while_a_changed_folder_is_read(cx: &mut TestAppContext) 
         assert_ne!(view.listing_id(), Some(id));
         assert_eq!(view.columns(0).unwrap().size, "1 B");
     });
+}
+
+fn note_with_a_link() -> PreviewContent {
+    let words: Arc<str> = Arc::from("a link to click");
+    let span = Span {
+        bytes: u32::try_from(words.len()).unwrap(),
+        look: Look::PLAIN,
+        link: Some(Arc::from(LINKED)),
+    };
+    let line = Inline {
+        text: Arc::clone(&words),
+        spans: Arc::from([span]),
+    };
+    PreviewContent::Markdown {
+        text: words,
+        cut: false,
+        runs: Arc::from([]),
+        blocks: Arc::from([Block::Paragraph(line)]),
+    }
+}
+
+fn answer_preview(cx: &VisualTestContext, core: &mut Core) {
+    let asked = core.sent::<PreviewCommand>();
+    let (id, path) = asked
+        .into_iter()
+        .find_map(|command| match command {
+            PreviewCommand::Preview { id, path, .. } => Some((id, path)),
+            _ => None,
+        })
+        .unwrap();
+    let preview = Arc::new(Preview {
+        path,
+        kind_name: None,
+        bytes: 1,
+        content: note_with_a_link(),
+    });
+    core.send(PreviewEvent::Previewed { id, preview });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_note_read_again_unchanged_leaves_the_click_on_its_link_alone(cx: &mut TestAppContext) {
+    let (_view, cx, mut core, id) = following(cx);
+    cx.simulate_keystrokes("down space");
+    cx.run_until_parked();
+    answer_preview(cx, &mut core);
+    core.send(Event::FolderChanged(id));
+    cx.run_until_parked();
+    answer_listing(&mut core, ENTRIES);
+    cx.run_until_parked();
+
+    let at = bounds(cx, "preview-markdown").origin + point(px(48.0), px(32.0));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    answer_preview(cx, &mut core);
+    let_go(cx, at);
+    assert_eq!(cx.opened_url().as_deref(), Some(LINKED));
 }

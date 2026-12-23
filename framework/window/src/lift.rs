@@ -37,7 +37,8 @@ impl MainWindow {
     }
 
     pub(crate) fn lift_dropped(&mut self, cx: &mut Context<Self>) {
-        if self.lift.take().is_some_and(|lift| lift.lifted) {
+        let lifted = self.lift.take().is_some_and(|lift| lift.lifted);
+        if lifted || self.refresh_held() {
             cx.notify();
         }
     }

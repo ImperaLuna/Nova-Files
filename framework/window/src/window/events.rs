@@ -344,8 +344,12 @@ impl MainWindow {
         }
     }
 
+    pub(crate) const fn refresh_held(&self) -> bool {
+        self.held_refresh.is_some()
+    }
+
     fn hands_full(&self, cx: &App) -> bool {
-        self.renaming(cx) || self.band.is_some() || (self.lifted() && cx.has_active_drag())
+        self.renaming(cx) || self.lift.is_some() || self.band.is_some()
     }
 
     fn refresh_shown(&mut self) {

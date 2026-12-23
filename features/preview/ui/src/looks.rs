@@ -81,6 +81,18 @@ pub struct Shown {
 }
 
 impl Shown {
+    pub fn reads_as(&self, entry: EntryId, preview: Option<&Preview>) -> bool {
+        let words = preview.is_some_and(|preview| {
+            matches!(
+                preview.content,
+                PreviewContent::Text { .. }
+                    | PreviewContent::Code { .. }
+                    | PreviewContent::Markdown { .. }
+            )
+        });
+        words && self.entry == entry && self.preview.as_deref() == preview
+    }
+
     pub fn images(self) -> impl Iterator<Item = Arc<RenderImage>> {
         self.picture
             .into_iter()
