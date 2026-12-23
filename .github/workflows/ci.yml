@@ -57,16 +57,18 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          if [[ $EVENT == pull_request ]] &&
-            ! git diff --name-only HEAD^1 HEAD | grep -qvE '(\.md|^LICENSE|^\.gitignore)$'; then
-            echo "Only documents changed: nothing to check."
-          else
-            echo "run=true" >>"$GITHUB_OUTPUT"
+          if [[ $EVENT == pull_request ]]; then
+            changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
+            if [[ -n $changed ]] && ! grep -qvE '(\.md|^LICENSE|^\.gitignore)$' <<<"$changed"; then
+              echo "Only documents changed: nothing to check."
+              exit 0
+            fi
           fi
+          echo "run=true" >>"$GITHUB_OUTPUT"
       # The files the compiled dependencies come from.
       - name: dependencies key
         id: key
-        run: echo "dependencies=${{ hashFiles('flake.lock', '**/Cargo.lock', '**/Cargo.toml', '**/*.nix') }}" >>"$GITHUB_OUTPUT"
+        run: echo "dependencies=${{ hashFiles('flake.lock', '**/Cargo.lock', '**/Cargo.toml', '**/.cargo/config.toml', '**/*.nix') }}" >>"$GITHUB_OUTPUT"
       - name: free disk space in the background
         if: steps.changes.outputs.run
         run: nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
@@ -88,25 +90,35 @@ jobs:
           restore-prefixes-first-match: |
             checks-${{ steps.key.outputs.dependencies }}-
             checks-
+      # What the checks don't build: the dev shells and modules evaluate.
+      - name: evaluate the flake
+        if: steps.changes.outputs.run && matrix.part != 'test'
+        run: nix flake check --no-build
       - name: check
         if: steps.changes.outputs.run
         env:
           PART: ${{ matrix.part }}
         run: |
           checks=.#checks.x86_64-linux
+          # On its own line, so a flake that doesn't evaluate fails here.
+          names=$(nix eval --raw "$checks" --apply 'c: toString (builtins.attrNames c)')
           targets=()
-          for name in $(nix eval --raw "$checks" --apply 'c: toString (builtins.attrNames c)'); do
+          for name in $names; do
             part=lint
             [[ $name == *tests ]] && part=test
             [[ $PART == "$part" || $PART == main ]] && targets+=("$checks.$name")
           done
+          if ((${#targets[@]} == 0)); then
+            echo "::error::no checks to run for $PART"
+            exit 1
+          fi
           # The links keep the results through the garbage collection.
           nix build --keep-going --out-link "$RUNNER_TEMP/checks/result" "${targets[@]}"
       - name: drop what the checks didn't use
-        if: matrix.part == 'main'
+        if: github.ref == 'refs/heads/main'
         run: nix store gc
       - name: save the Nix store
-        if: matrix.part == 'main'
+        if: github.ref == 'refs/heads/main'
         uses: nix-community/cache-nix-action/save@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
           primary-key: checks-${{ steps.key.outputs.dependencies }}-${{ github.sha }}
@@ -134,7 +146,7 @@ jobs:
       # The files the compiled dependencies come from.
       - name: dependencies key
         id: key
-        run: echo "dependencies=${{ hashFiles('flake.lock', '**/Cargo.lock', '**/Cargo.toml', '**/*.nix') }}" >>"$GITHUB_OUTPUT"
+        run: echo "dependencies=${{ hashFiles('flake.lock', '**/Cargo.lock', '**/Cargo.toml', '**/.cargo/config.toml', '**/*.nix') }}" >>"$GITHUB_OUTPUT"
       - name: free disk space in the background
         run: nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
@@ -150,15 +162,17 @@ jobs:
         with:
           primary-key: release-${{ steps.key.outputs.dependencies }}
           restore-prefixes-first-match: release-
+      - name: build
+        run: nix build --out-link "$RUNNER_TEMP/release/result" $PACKAGES
+      - name: package size
+        run: nix path-info --size --closure-size --human-readable "$RUNNER_TEMP"/release/result*
+      # After the build: a package Cachix already has would come without its
+      # dependencies, and the store saved below needs those.
       - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ${{ env.CACHIX_CACHE }}
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
           skipPush: true
-      - name: build
-        run: nix build --out-link "$RUNNER_TEMP/release/result" $PACKAGES
-      - name: package size
-        run: nix path-info --size --closure-size --human-readable "$RUNNER_TEMP"/release/result*
       # The packages only: every compiled crate would fill Cachix, and it
       # would drop older versions sooner.
       - name: push to Cachix

@@ -195,7 +195,8 @@ one's change goes into that pull request, or starts once it has merged.
    with what to verify and before and after screenshots. A new size, colour,
    wording or a removed label is small: arm it.
 4. Stay with it until it has merged. When a check fails, fix it and push;
-   when it conflicts, merge `origin/main` into the branch and push.
+   when it conflicts, merge `origin/main` into the branch and push. An open
+   review comment holds the merge until it's resolved.
 
 CI checks `main` again after every merge. While `main` is red, fixing it
 comes before other work, in a pull request of its own.
