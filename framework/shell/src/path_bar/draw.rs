@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
@@ -13,6 +13,7 @@ use gpui::{
 use super::crumbs::{self, Crumb};
 use super::{MenuItem, MenuOwner, PathBar, Spot};
 use crate::assets::Icon;
+use crate::location::Location;
 use crate::menu::{Look, MenuItem as CommandItem};
 use crate::text::TextField;
 use crate::theme::{Colors, radius, size, text};
@@ -22,7 +23,7 @@ const FOLDED_LABEL: &str = "…";
 const MENU_PRIORITY: usize = 1;
 
 pub struct BarInput {
-    pub on_screen: Option<PathBuf>,
+    pub on_screen: Option<Location>,
     pub asks: u64,
     pub crumbs: Vec<Crumb>,
     pub arrow_here: bool,
@@ -32,14 +33,14 @@ pub struct BarInput {
 
 #[derive(Clone)]
 struct Here {
-    on_screen: Option<PathBuf>,
+    on_screen: Option<Location>,
     asks: u64,
 }
 
 impl Here {
-    fn spot(&self) -> Spot<'_> {
+    const fn spot(&self) -> Spot<'_> {
         Spot {
-            on_screen: self.on_screen.as_deref(),
+            on_screen: self.on_screen.as_ref(),
             asks: self.asks,
         }
     }
@@ -50,6 +51,15 @@ type Hidden = Rc<RefCell<Range<usize>>>;
 struct Folding {
     crumbs: Rc<[Crumb]>,
     hidden: Hidden,
+}
+
+struct Row {
+    bar: Entity<PathBar>,
+    here: Here,
+    boxes: Vec<AnyElement>,
+    more: AnyElement,
+    hidden: Hidden,
+    gap: Pixels,
 }
 
 pub type Drops<'a> = &'a dyn Fn(Stateful<Div>, &Crumb) -> Stateful<Div>;
@@ -110,13 +120,21 @@ pub fn draw(bar: &Entity<PathBar>, input: BarInput, drops: Drops<'_>, cx: &App) 
     } else {
         size::PATH_FILL_MIN
     };
-    let row = fitted_row(boxes, more, (hidden, gap));
+    let row = fitted_row(Row {
+        bar: bar.clone(),
+        here,
+        boxes,
+        more,
+        hidden,
+        gap,
+    });
     let chips = div()
         .flex()
         .items_center()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .children(chips);
-    types_on_click(shell, bar, on_screen)
+    let folder = on_screen.as_ref().and_then(Location::folder);
+    types_on_click(shell, bar, folder.map(Path::to_path_buf))
         .child(row)
         .child(chips)
 }
@@ -150,13 +168,9 @@ fn crumb_button(
     drops(button, crumb)
 }
 
-fn fitted_row(
-    boxes: Vec<AnyElement>,
-    more: AnyElement,
-    (hidden, gap): (Hidden, Pixels),
-) -> Canvas<Vec<AnyElement>> {
+fn fitted_row(row: Row) -> Canvas<Vec<AnyElement>> {
     canvas(
-        move |bounds, window, cx| fit((boxes, more), (&hidden, gap), bounds, window, cx),
+        move |bounds, window, cx| fit(row, bounds, window, cx),
         |_, placed, window, cx| {
             for mut element in placed {
                 element.paint(window, cx);
@@ -168,46 +182,51 @@ fn fitted_row(
     .self_stretch()
 }
 
-fn fit(
-    (mut boxes, mut more): (Vec<AnyElement>, AnyElement),
-    (hidden, gap): (&Hidden, Pixels),
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Vec<AnyElement> {
+fn fit(mut row: Row, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let free = Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-    let widths: Vec<Pixels> = boxes
+    let widths: Vec<Pixels> = row
+        .boxes
         .iter_mut()
         .map(|element| element.layout_as_root(free, window, cx).width)
         .collect();
-    let more_width = more.layout_as_root(free, window, cx).width;
-    let room = bounds.size.width - gap;
-    let folds = crumbs::folded(&widths, more_width, room);
-    hidden.replace(folds.clone());
-    let mut row: Vec<AnyElement> = Vec::new();
-    let mut more = (!folds.is_empty()).then_some(more);
-    for (index, element) in boxes.into_iter().enumerate() {
-        if folds.contains(&index) {
-            row.extend(more.take());
-        } else {
-            row.push(element);
-        }
+    let more_width = row.more.layout_as_root(free, window, cx).width;
+    let space = crumbs::Space {
+        width: bounds.size.width,
+        gap: row.gap,
+        least_gap: size::PATH_END_MIN,
+        here_min: size::PATH_HERE_MIN,
+    };
+    let held = row.bar.read(cx).held_folds(row.here.spot());
+    let fitted = crumbs::fitted(&widths, more_width, space, held);
+    row.hidden.replace(fitted.hidden.clone());
+    if row.bar.read(cx).menu_unplaced(&fitted.hidden) {
+        let bar = row.bar;
+        cx.defer(move |cx| bar.update(cx, PathBar::close_menu));
     }
+    let end = bounds.left() + fitted.end;
+    let mut placed: Vec<AnyElement> = Vec::new();
     let mut left = bounds.left();
-    let crumbs = row.len();
-    row.push(fill());
-    for (index, element) in row.iter_mut().enumerate() {
-        let kept_free = if index < crumbs { gap } else { Pixels::ZERO };
+    let mut place = |mut element: AnyElement, right: Pixels, window: &mut Window, cx: &mut App| {
         let space = Size::new(
-            AvailableSpace::Definite(bounds.right() - kept_free - left),
+            AvailableSpace::Definite(right - left),
             AvailableSpace::Definite(bounds.size.height),
         );
         let taken = element.layout_as_root(space, window, cx);
         let top = bounds.top() + (bounds.size.height - taken.height) / 2.0;
         element.prepaint_at(point(left, top), window, cx);
         left += taken.width;
+        placed.push(element);
+    };
+    let mut more = fitted.shows_more.then_some(row.more);
+    for (index, element) in row.boxes.into_iter().enumerate() {
+        if !fitted.hidden.contains(&index) {
+            place(element, end, window, cx);
+        } else if let Some(more) = more.take() {
+            place(more, end, window, cx);
+        }
     }
-    row
+    place(fill(), bounds.right(), window, cx);
+    placed
 }
 
 fn typing(bar: &Entity<PathBar>, field: Entity<TextField>) -> Div {
@@ -260,7 +279,13 @@ fn crumb_box(index: usize, crumb: &Crumb, colors: &Colors) -> Stateful<Div> {
         .when(crumb.shows_icon, |button| {
             button.child(icon(crumb.icon, size::CRUMB_ICON, tint))
         })
-        .child(div().min_w_0().truncate().child(crumb.label.clone()))
+        .child(
+            div()
+                .debug_selector(move || format!("crumb-name-{index}"))
+                .min_w_0()
+                .truncate()
+                .child(crumb.label.clone()),
+        )
 }
 
 fn plain_crumb(selector: SharedString, colors: &Colors) -> Stateful<Div> {
@@ -295,10 +320,9 @@ fn folded_crumb(
     let button = plain_crumb("crumb-more".into(), colors)
         .when(open, |button| button.bg(colors.press))
         .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
-            let hidden = folding.hidden.borrow().clone();
-            let folded = folding.crumbs.get(hidden).unwrap_or_default();
+            let folds = folding.hidden.borrow().clone();
             pressed.update(cx, |bar, cx| {
-                bar.press_folded(event.position, folded, screen.spot(), cx);
+                bar.press_folded(event.position, (&folding.crumbs, folds), screen.spot(), cx);
             });
         })
         .child(FOLDED_LABEL);

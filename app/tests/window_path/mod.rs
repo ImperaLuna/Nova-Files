@@ -6,6 +6,7 @@ use nova_files_window::TextField;
 use super::*;
 
 const FOLDS_AT: f32 = 1030.0;
+const NAME_READS: f32 = 50.0;
 
 async fn path_window<'a>(
     cx: &'a mut TestAppContext,
@@ -196,7 +197,7 @@ async fn a_narrow_window_keeps_the_folder_on_screen_in_view(cx: &mut TestAppCont
     fs::create_dir_all(&deep).unwrap();
     let (_view, cx) = path_window(cx, &tree, &deep).await;
 
-    for width in [900.0, 760.0, 560.0, 480.0] {
+    for width in [900.0, 820.0, 760.0, 560.0, 480.0] {
         narrow(cx, width);
         let path = cx.debug_bounds("path").unwrap();
         for crumb in ["crumb-0", "crumb-1", "crumb-2", "crumb-3", "crumb-more"] {
@@ -206,9 +207,36 @@ async fn a_narrow_window_keeps_the_folder_on_screen_in_view(cx: &mut TestAppCont
             assert!(shown.left() >= path.left(), "{crumb} at {width}");
             assert!(shown.right() <= path.right(), "{crumb} at {width}");
         }
-        assert!(drawn(cx, "crumb-3"), "{width}");
-        assert!(cx.debug_bounds("path-fill").unwrap().size.width >= px(44.0));
+        let name = cx.debug_bounds("crumb-name-3").unwrap();
+        assert!(name.size.width >= px(NAME_READS), "{width}");
+        assert!(cx.debug_bounds("path-fill").unwrap().size.width >= px(8.0));
     }
+}
+
+#[gpui::test]
+async fn a_menu_whose_place_folds_away_stays_closed(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = TempFolder::tree("path");
+    let deep = tree.path().join("a/b/c/d/e/f");
+    fs::create_dir_all(&deep).unwrap();
+    let (view, cx) = path_window(cx, &tree, &deep).await;
+    let wide = cx.update(|window, _| f32::from(window.viewport_size().width));
+
+    click(cx, "arrow-1");
+    assert_eq!(menu_names(&view, cx).await, ["b"]);
+    narrow(cx, FOLDS_AT);
+    menu_closed(&view, cx).await;
+    narrow(cx, wide);
+    assert!(!drawn(cx, "path-menu"));
+
+    narrow(cx, FOLDS_AT);
+    click(cx, "crumb-more");
+    assert_eq!(menu_names(&view, cx).await, ["a", "b", "c"]);
+    narrow(cx, wide);
+    assert!(drawn(cx, "path-menu") && drawn(cx, "crumb-more"));
+    click(cx, "crumb-more");
+    menu_closed(&view, cx).await;
+    assert!(!drawn(cx, "crumb-more"));
 }
 
 async fn typing_window<'a>(

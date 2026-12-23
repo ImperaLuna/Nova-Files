@@ -295,6 +295,7 @@ async fn a_folder_is_measured_while_its_page_is_on_screen(cx: &mut TestAppContex
     let (view, cx) = properties_window(cx, tree.path()).await;
     click(cx, "name-0");
     show_properties(&view, cx);
+    read_page(&view, cx).await;
     let size = measured(&view, cx).await;
     assert_eq!(size.bytes, 1_234);
     assert_eq!(size.files, 2);
@@ -376,4 +377,25 @@ async fn leaving_the_page_stops_its_measuring(cx: &mut TestAppContext) {
         view.read_with(cx, |view, cx| props(view, cx).measured()),
         None
     );
+}
+
+#[gpui::test]
+async fn the_folded_folders_open_from_a_page_too(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = TempFolder::tree("properties-folded");
+    let deep = tree
+        .path()
+        .join("a long folder name/another long folder name");
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("one.txt"), "").unwrap();
+    let (view, cx) = properties_window(cx, &deep).await;
+    click(cx, "entry-0");
+    show_properties(&view, cx);
+    read_page(&view, cx).await;
+    cx.simulate_resize(gpui::size(px(900.0), px(600.0)));
+    cx.run_until_parked();
+
+    click(cx, "crumb-more");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("path-menu").is_some());
 }

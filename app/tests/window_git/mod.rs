@@ -62,6 +62,11 @@ async fn rows_in_a_repository_show_what_changed_and_dim_what_is_ignored(cx: &mut
     assert_eq!(cx.debug_bounds("name-0").unwrap().left(), name.left());
     view.update(cx, |view, _| view.open(&repo));
     wait_for_folder(&view, cx, &repo).await;
+    view.condition::<WindowEvent>(cx, |view, cx| {
+        git_part(view, cx).mark_of("kept.txt") == Some(Mark::Changed)
+    })
+    .await;
+    cx.run_until_parked();
     assert!(cx.debug_bounds("git-mark-.gitignore").is_none());
     assert!(cx.debug_bounds(BRANCH_CHIP).is_some());
     assert!(cx.debug_bounds(CHIP_CHANGES).is_some());

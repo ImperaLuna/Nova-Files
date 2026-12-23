@@ -121,6 +121,56 @@ pub fn folded(widths: &[Pixels], more: Pixels, room: Pixels) -> Range<usize> {
     0..last
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct Space {
+    pub width: Pixels,
+    pub gap: Pixels,
+    pub least_gap: Pixels,
+    pub here_min: Pixels,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fitted {
+    pub hidden: Range<usize>,
+    pub shows_more: bool,
+    pub end: Pixels,
+}
+
+pub fn fitted(widths: &[Pixels], more: Pixels, space: Space, held: Option<Range<usize>>) -> Fitted {
+    let end = space.width - space.gap;
+    let hidden = held
+        .filter(|held| folded_width(widths, more, held) <= end)
+        .unwrap_or_else(|| folded(widths, more, end));
+    let shows_more = !hidden.is_empty();
+    let here = widths.last().copied().unwrap_or_default();
+    let wanted = here.min(space.here_min);
+    let before = if shows_more { more } else { Pixels::ZERO };
+    let alone = hidden.start == 0 && hidden.end + 1 == widths.len();
+    if !alone || end - before >= wanted {
+        return Fitted {
+            hidden,
+            shows_more,
+            end,
+        };
+    }
+    let end = space.width - space.least_gap;
+    Fitted {
+        hidden,
+        shows_more: shows_more && end - before >= wanted,
+        end,
+    }
+}
+
+fn folded_width(widths: &[Pixels], more: Pixels, hidden: &Range<usize>) -> Pixels {
+    let shown = widths
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !hidden.contains(index))
+        .map(|(_, width)| *width)
+        .sum::<Pixels>();
+    shown + more
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::px;
@@ -236,6 +286,37 @@ mod tests {
         assert_eq!(folded(&WIDTHS, MORE, px(290.0)), 1..2);
         assert_eq!(folded(&WIDTHS, MORE, px(289.0)), 1..3);
         assert_eq!(folded(&WIDTHS, MORE, px(160.0)), 1..4);
+    }
+
+    fn space(width: f32) -> Space {
+        Space {
+            width: px(width),
+            gap: px(40.0),
+            least_gap: px(10.0),
+            here_min: px(60.0),
+        }
+    }
+
+    #[test]
+    fn the_last_folder_takes_the_gap_then_the_fold_before_it_shrinks() {
+        let shown = |width| {
+            let fitted = fitted(&WIDTHS, MORE, space(width), None);
+            (fitted.hidden, fitted.shows_more, fitted.end)
+        };
+        assert_eq!(shown(380.0), (0..0, false, px(340.0)));
+        assert_eq!(shown(200.0), (1..4, true, px(160.0)));
+        assert_eq!(shown(130.0), (0..4, true, px(90.0)));
+        assert_eq!(shown(129.0), (0..4, true, px(119.0)));
+        assert_eq!(shown(100.0), (0..4, true, px(90.0)));
+        assert_eq!(shown(99.0), (0..4, false, px(89.0)));
+    }
+
+    #[test]
+    fn an_open_fold_stays_while_it_has_room() {
+        let held = |width| fitted(&WIDTHS, MORE, space(width), Some(1..3)).hidden;
+        assert_eq!(held(500.0), 1..3);
+        assert_eq!(held(240.0), 1..3);
+        assert_eq!(held(239.0), 1..4);
     }
 
     #[test]

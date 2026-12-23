@@ -2,6 +2,7 @@ mod crumbs;
 mod draw;
 mod typing;
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Context, EventEmitter, Pixels, Point, SharedString};
@@ -49,15 +50,25 @@ pub enum MenuOwner {
 
 pub struct PathMenu {
     pub owner: MenuOwner,
-    pub folder: PathBuf,
+    place: Location,
+    folds: Range<usize>,
     asks: u64,
     pub items: Vec<MenuItem>,
     _line: Option<Line>,
 }
 
+impl PathMenu {
+    fn is_placed(&self, hidden: &Range<usize>) -> bool {
+        match self.owner {
+            MenuOwner::Folded => self.folds == *hidden,
+            MenuOwner::Arrow(index) => !hidden.contains(&index),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Spot<'a> {
-    pub on_screen: Option<&'a Path>,
+    pub on_screen: Option<&'a Location>,
     pub asks: u64,
 }
 
@@ -89,7 +100,7 @@ impl PathBar {
     pub fn menu(&self, at: Spot<'_>) -> Option<&PathMenu> {
         self.menu
             .as_ref()
-            .filter(|menu| at.on_screen == Some(menu.folder.as_path()) && at.asks == menu.asks)
+            .filter(|menu| at.on_screen == Some(&menu.place) && at.asks == menu.asks)
     }
 
     pub fn menu_names(&self, at: Spot<'_>) -> Option<Vec<String>> {
@@ -104,16 +115,22 @@ impl PathBar {
     fn press_folded(
         &mut self,
         at: Point<Pixels>,
-        crumbs: &[Crumb],
+        (crumbs, folds): (&[Crumb], Range<usize>),
         spot: Spot<'_>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(folder) = self.menu_opens(MenuOwner::Folded, at, spot) {
+        if let Some(place) = self.menu_opens(MenuOwner::Folded, at, spot) {
             self.menu = Some(PathMenu {
                 owner: MenuOwner::Folded,
-                folder,
+                place,
+                items: crumbs
+                    .get(folds.clone())
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(MenuItem::of)
+                    .collect(),
+                folds,
                 asks: spot.asks,
-                items: crumbs.iter().filter_map(MenuItem::of).collect(),
                 _line: None,
             });
         }
@@ -128,10 +145,11 @@ impl PathBar {
         cx: &mut Context<Self>,
     ) {
         let owner = MenuOwner::Arrow(index);
-        if let Some(on_screen) = self.menu_opens(owner, at, spot) {
+        if let Some(place) = self.menu_opens(owner, at, spot) {
             self.menu = self.menu_line(folder, cx).map(|line| PathMenu {
                 owner,
-                folder: on_screen,
+                place,
+                folds: 0..0,
                 asks: spot.asks,
                 items: Vec::new(),
                 _line: Some(line),
@@ -145,11 +163,11 @@ impl PathBar {
         owner: MenuOwner,
         at: Point<Pixels>,
         spot: Spot<'_>,
-    ) -> Option<PathBuf> {
+    ) -> Option<Location> {
         if self.dismissed.take() == Some((owner, at)) {
             return None;
         }
-        spot.on_screen.map(Path::to_path_buf)
+        spot.on_screen.cloned()
     }
 
     fn menu_line(&self, folder: &Path, cx: &mut Context<Self>) -> Option<Line> {
@@ -175,7 +193,7 @@ impl PathBar {
                     .cloned()
                     .unwrap_or_default();
                 if let Some(menu) = &mut self.menu {
-                    let items = menu_items(&listing, &menu.folder, &known);
+                    let items = menu_items(&listing, menu.place.folder(), &known);
                     if items.is_empty() {
                         self.menu = None;
                     } else {
@@ -190,6 +208,18 @@ impl PathBar {
             }
             _ => {}
         }
+    }
+
+    fn held_folds(&self, spot: Spot<'_>) -> Option<Range<usize>> {
+        self.menu(spot)
+            .filter(|menu| menu.owner == MenuOwner::Folded)
+            .map(|menu| menu.folds.clone())
+    }
+
+    fn menu_unplaced(&self, hidden: &Range<usize>) -> bool {
+        self.menu
+            .as_ref()
+            .is_some_and(|menu| !menu.is_placed(hidden))
     }
 
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
@@ -218,7 +248,7 @@ impl PathBar {
     }
 }
 
-fn menu_items(listing: &Listing, on_screen: &Path, known: &KnownFolders) -> Vec<MenuItem> {
+fn menu_items(listing: &Listing, on_screen: Option<&Path>, known: &KnownFolders) -> Vec<MenuItem> {
     listing
         .entries
         .iter()
@@ -228,7 +258,7 @@ fn menu_items(listing: &Listing, on_screen: &Path, known: &KnownFolders) -> Vec<
             MenuItem {
                 icon: known.icon_at(&path),
                 label: entry.name.to_string_lossy().into_owned().into(),
-                on: on_screen.starts_with(&path),
+                on: on_screen.is_some_and(|shown| shown.starts_with(&path)),
                 path,
             }
         })

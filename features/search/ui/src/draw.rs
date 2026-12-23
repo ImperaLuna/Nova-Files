@@ -1,13 +1,13 @@
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, InteractiveElement as _, IntoElement,
-    MouseDownEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    MouseButton, MouseUpEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _,
 };
+use nova_files_shell::Scene;
 use nova_files_shell::actions::CursorDown;
 use nova_files_shell::assets::Icon;
 use nova_files_shell::theme::{Colors, radius, size, text};
 use nova_files_shell::widgets::{capsule, icon, square};
-use nova_files_shell::{Navigator, Scene};
 
 use crate::{Scope, SearchPart};
 
@@ -38,9 +38,10 @@ impl SearchPart {
         let entity = cx.entity();
         self.search_box(capsule, &colors, &entity, cx)
             .when(idle, |capsule| {
-                capsule.on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                    this.host.nav.update(cx, Navigator::focus_list);
-                }))
+                let leaves = cx.listener(|_, _: &MouseUpEvent, window, cx| {
+                    cx.defer_in(window, Self::leave_empty);
+                });
+                capsule.on_mouse_up_out(MouseButton::Left, leaves)
             })
             .into_any_element()
     }

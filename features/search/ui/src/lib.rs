@@ -121,6 +121,20 @@ impl SearchPart {
         self.host.entries.update(cx, Entries::take_back);
     }
 
+    fn left(&mut self, cx: &mut Context<Self>) {
+        let went_elsewhere = !self.query(cx).is_empty();
+        self.clear(cx);
+        if went_elsewhere && self.host.entries.read(cx).picker() {
+            self.host.nav.update(cx, Navigator::focus_list);
+        }
+    }
+
+    pub(crate) fn leave_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.query(cx).is_empty() && self.typing_here(window, cx) {
+            self.host.nav.update(cx, Navigator::focus_list);
+        }
+    }
+
     fn clear(&mut self, cx: &mut Context<Self>) {
         let field = self.field(cx);
         field.update(cx, |field, cx| field.set_text("", cx));
@@ -219,7 +233,7 @@ fn new_search(cx: &mut Context<SearchPart>) -> TabSearch {
 impl Part for SearchPart {
     fn open(host: &Host, cx: &mut Context<Self>) -> Self {
         let watching = vec![
-            cx.subscribe(&host.entries, |part, _, _: &OverLeft, cx| part.clear(cx)),
+            cx.subscribe(&host.entries, |part, _, _: &OverLeft, cx| part.left(cx)),
             cx.subscribe(&host.nav, |part, _, event: &NavEvent, cx| match event {
                 NavEvent::TabShown(tab) => {
                     part.tabs.or_insert_with(*tab, || new_search(cx));

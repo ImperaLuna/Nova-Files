@@ -306,7 +306,8 @@ pub mod size {
     pub const CAPSULE_BUTTON_GAP: Pixels = px(1.0);
     pub const ICON_BUTTON: Pixels = px(34.0);
     pub const BUTTON_ICON: Pixels = px(19.0);
-    pub const PATH_MIN_WIDTH: Pixels = px(150.0);
+    pub const PATH_MIN_WIDTH: Pixels = px(190.0);
+    pub const PATH_HERE_MIN: Pixels = px(120.0);
     pub const PATH_FILL_MIN: Pixels = px(44.0);
     pub const PATH_END_MIN: Pixels = px(8.0);
     pub const PATH_FIELD_PAD: Pixels = px(10.0);
