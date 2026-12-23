@@ -1,6 +1,7 @@
 #![expect(clippy::unwrap_used, reason = "test setup should fail loudly")]
 
 mod scripted_drives;
+mod scripted_follow;
 mod scripted_icons;
 mod scripted_jobs;
 mod scripted_parts;
@@ -189,6 +190,8 @@ fn a_refused_folder_leaves_the_shown_one_alone(cx: &mut TestAppContext) {
     core.refuse(id, &path);
     cx.run_until_parked();
 
+    let (_, again) = core.next_listing().unwrap();
+    assert_eq!(again, Path::new(SHOWN));
     assert!(core.next_listing().is_none());
     view.read_with(cx, |view, _| {
         assert_eq!(view.folder(), Some(Path::new(SHOWN)));
@@ -235,7 +238,8 @@ fn a_listing_dropped_after_the_refusal_reads_the_shown_one_again(cx: &mut TestAp
 
     core.refuse(missing, &missing_path);
     cx.run_until_parked();
-    assert!(core.next_listing().is_none());
+    let (again_id, again) = core.next_listing().unwrap();
+    assert_eq!(again, Path::new(SHOWN));
     core.send(Event::FolderListed(Listing {
         id: other,
         path: other_path,
@@ -244,8 +248,19 @@ fn a_listing_dropped_after_the_refusal_reads_the_shown_one_again(cx: &mut TestAp
     }));
     cx.run_until_parked();
 
-    let (_, again) = core.next_listing().unwrap();
-    assert_eq!(again, Path::new(SHOWN));
+    assert!(core.next_listing().is_none());
+    answer_again(&view, cx, &core, again_id);
+}
+
+fn answer_again(view: &Entity<MainWindow>, cx: &VisualTestContext, core: &Core, id: ListingId) {
+    core.send(Event::FolderListed(Listing {
+        id,
+        path: PathBuf::from(SHOWN),
+        entries: Arc::new([]),
+        folders: None,
+    }));
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |view, _| view.listing_id()), Some(id));
 }
 
 #[gpui::test]
@@ -733,6 +748,8 @@ fn a_new_order_reads_again_the_folder_asked_for_last(cx: &mut TestAppContext) {
     let (id, path, _) = listing_asked(&mut core);
     core.refuse(id, &path);
     cx.run_until_parked();
+    let (_, path, _) = listing_asked(&mut core);
+    assert_eq!(path, shown);
     view.update(cx, |view, _| view.sort_by(SortKey::Modified));
     let (_, path, order) = listing_asked(&mut core);
     assert_eq!((&path, order), (&shown, by_modified));

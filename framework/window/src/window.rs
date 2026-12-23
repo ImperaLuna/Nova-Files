@@ -125,6 +125,8 @@ pub struct MainWindow {
     pub(crate) pressed_text: Option<(ListingId, EntryId)>,
     pub(crate) slow_rename: Option<Task<()>>,
     pub(crate) asked: Option<ListingId>,
+    refresh: Option<ListingId>,
+    held_refresh: Option<ListingId>,
     requested: Option<Location>,
     order: Order,
     asked_order: Order,
@@ -250,6 +252,8 @@ impl MainWindow {
             slow_rename: None,
             scale_factor: DEFAULT_SCALE_FACTOR,
             asked: None,
+            refresh: None,
+            held_refresh: None,
             requested: None,
             order: Order::default(),
             asked_order: Order::default(),
@@ -363,8 +367,8 @@ impl MainWindow {
         self.listing.as_ref().map(|listing| listing.path.as_path())
     }
 
-    pub const fn waiting(&self) -> bool {
-        self.asked.is_some()
+    pub fn waiting(&self) -> bool {
+        self.asked.is_some() && self.asked != self.refresh
     }
 
     pub fn entry_names(&self) -> Vec<String> {

@@ -131,6 +131,12 @@ pub enum Event {
         path: PathBuf,
         reason: Unreadable,
     },
+    /// Something was made, removed, renamed or written in the folder of
+    /// listing `id` since the core began to read it. Sent once per listing,
+    /// after the changes settle; listing the folder again follows it on.
+    /// Only for a folder on disk, and only while no newer listing replaced
+    /// this one.
+    FolderChanged(ListingId),
     /// Details for entries `first` onward of listing `id`, one per entry,
     /// in entry order, answering [`Command::Rows`], and each entry's icon
     /// and the system's name for its type ("PDF document") in the same

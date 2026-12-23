@@ -264,8 +264,12 @@ impl MainWindow {
         }
     }
 
+    pub(super) fn tab_starts_if_refused(&self, id: ListingId) -> bool {
+        self.tabs.start_if_refused == Some(id)
+    }
+
     pub(super) fn tab_folder_refused(&mut self, id: ListingId, cx: &mut Context<Self>) -> bool {
-        if self.tabs.start_if_refused != Some(id) {
+        if !self.tab_starts_if_refused(id) {
             return false;
         }
         self.tabs.start_if_refused = None;

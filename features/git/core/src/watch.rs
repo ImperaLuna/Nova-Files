@@ -8,7 +8,8 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use rustix::event::{EventfdFlags, PollFd, PollFlags, Timespec, eventfd, poll};
+use nova_files_disk::Stop;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use rustix::io::Errno;
 
@@ -17,7 +18,6 @@ use crate::git_dir::{DOT_GIT, common_dir, git_dir};
 const QUIET: Duration = Duration::from_millis(150);
 const LONGEST_WAIT: Duration = Duration::from_secs(2);
 const READ_BUFFER: usize = 16_384;
-const WAKE: u64 = 1;
 const REFS: &str = "refs";
 const MOST_WATCHES: usize = 4096;
 const NEW: ReadFlags = ReadFlags::CREATE.union(ReadFlags::MOVED_TO);
@@ -32,29 +32,6 @@ const CHANGES: WatchFlags = WatchFlags::CREATE
 pub enum Woke {
     Folders(BTreeSet<usize>),
     All,
-}
-
-pub struct Stop {
-    wake: OwnedFd,
-}
-
-impl Stop {
-    pub fn new() -> io::Result<Self> {
-        Ok(Self {
-            wake: eventfd(0, EventfdFlags::CLOEXEC)?,
-        })
-    }
-
-    pub fn stop(&self) {
-        if let Err(error) = rustix::io::write(&self.wake, &WAKE.to_ne_bytes()) {
-            log::warn!("could not stop a git watch: {error}");
-        }
-    }
-
-    pub fn stopped(&self) -> bool {
-        let mut fds = [PollFd::new(&self.wake, PollFlags::IN)];
-        poll(&mut fds, Some(&Timespec::default())).is_ok_and(|ready| ready > 0)
-    }
 }
 
 struct Watched {
@@ -150,10 +127,7 @@ impl GitWatch {
                 tv_sec: i64::try_from(wait.as_secs()).unwrap_or(i64::MAX),
                 tv_nsec: i64::from(wait.subsec_nanos()),
             });
-            let mut fds = [
-                PollFd::new(&self.inotify, PollFlags::IN),
-                PollFd::new(&stop.wake, PollFlags::IN),
-            ];
+            let mut fds = [PollFd::new(&self.inotify, PollFlags::IN), stop.poll_fd()];
             let ready = match poll(&mut fds, timeout.as_ref()) {
                 Ok(ready) => ready,
                 Err(Errno::INTR) => continue,

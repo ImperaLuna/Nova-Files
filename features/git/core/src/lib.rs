@@ -16,8 +16,9 @@ use nova_files_api::{ClientId, EventSink};
 use nova_files_git_api::{Event, Mark, Marks};
 
 pub use marks::marks_at;
+use nova_files_disk::Stop;
 pub use status::repo_at;
-use watch::{GitWatch, Stop, Woke};
+use watch::{GitWatch, Woke};
 
 const THREAD: &str = "nova-files-git";
 

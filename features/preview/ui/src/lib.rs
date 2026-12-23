@@ -470,7 +470,17 @@ impl PreviewPart {
                 .position(|entry| same_folder && entry.name == name)?;
             Some((listing.id, EntryId(u32::try_from(index).ok()?)))
         });
+        let plays = self.shown_media().is_some();
         match (found, self.looks.open.take()) {
+            (Some((listing, entry)), Some(open)) if plays => {
+                self.looks.open = Some(QuickLook {
+                    listing,
+                    entry,
+                    shown: open.shown.map(|shown| moved(shown, open.entry, entry)),
+                    ..open
+                });
+                cx.notify();
+            }
             (Some((listing, entry)), Some(open)) => {
                 let shown = open.shown.map(|shown| moved(shown, open.entry, entry));
                 self.show_entry(listing, entry, shown, cx);
@@ -579,6 +589,14 @@ impl PreviewPart {
             release(picture, cx);
             return;
         };
+        if open
+            .shown
+            .as_ref()
+            .is_some_and(|shown| shown.reads_as(open.entry, preview.as_deref()))
+        {
+            self.ask_pictures(id, cx);
+            return;
+        }
         let code = match preview.as_deref().map(|preview| &preview.content) {
             Some(
                 PreviewContent::Code { text, runs, .. }

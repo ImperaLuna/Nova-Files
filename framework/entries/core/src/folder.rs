@@ -1,10 +1,13 @@
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use nova_files_api::{
     Archives, Details, Entry, Event, HiddenFiles, Listing, ListingId, Order, SortKey, Unreadable,
 };
+use nova_files_disk::folder_watch::FolderWatch;
 
 use crate::client::{Client, ListingJob};
 use crate::list::{self, Stopped};
@@ -12,6 +15,8 @@ use crate::sizes::{self, FolderSizer};
 use crate::{memory, order};
 
 const LIST_THREAD: &str = "nova-files-list";
+const RESTS: u32 = 5;
+const LONGEST_REST: Duration = Duration::from_secs(30);
 
 pub type Inner = Result<(Vec<Entry>, Vec<Details>), Unreadable>;
 
@@ -34,55 +39,32 @@ pub fn list_folder(
     inner: &Arc<dyn InnerFolders>,
     sizer: Option<&Arc<FolderSizer>>,
 ) {
-    let Shown {
-        order,
-        hidden,
-        filter,
-        archives,
-    } = shown;
     let job = client.start_listing(id);
     let job_path = path.clone();
     let inner = Arc::clone(inner);
-    let sizer = sizer.filter(|_| order.key == SortKey::Size).cloned();
+    let sizer = sizer.filter(|_| shown.order.key == SortKey::Size).cloned();
     let spawned = thread::Builder::new()
         .name(LIST_THREAD.to_owned())
         .spawn(move || {
-            let cancelled = || job.cancelled();
-            let entries = match list::read_folder(&job_path, cancelled) {
-                Ok(entries) => list::keep_named(list::keep_shown(entries, hidden), &filter),
-                Err(Stopped::Unreadable(reason)) => {
-                    let elsewhere = (archives == Archives::Enter)
-                        .then(|| listed_inside(&inner, (&job_path, reason), order, hidden))
-                        .flatten()
-                        .map(|listed| list::keep_named_known(listed, &filter))
-                        .and_then(|listed| {
-                            order::arrange_known(listed, order, job.kinds(), cancelled)
-                        });
-                    match elsewhere {
-                        Some(listed) => send_inner(&job, (id, job_path), listed),
-                        None => job.answer(Event::FolderUnreadable {
-                            id,
-                            path: job_path,
-                            reason,
-                        }),
-                    }
-                    return;
-                }
-                Err(Stopped::Cancelled) => return,
-            };
-            if let Some(sizer) = sizer {
-                sizes::list_measured(&job, (id, job_path), entries, order, &sizer);
-            } else if let Some(entries) =
-                order::arrange(&job_path, entries, order, job.kinds(), cancelled)
-            {
-                job.send(Listing {
-                    id,
-                    path: job_path,
-                    entries: entries.into(),
-                    folders: None,
-                });
-            }
+            let began = Instant::now();
+            let watch = followed(&job_path);
+            read_and_send(
+                &job,
+                (id, &job_path),
+                &shown,
+                inner.as_ref(),
+                sizer.as_deref(),
+            );
             memory::give_back();
+            if let Some(watch) = watch {
+                let longest = if sizer.is_some() {
+                    Duration::MAX
+                } else {
+                    LONGEST_REST
+                };
+                let rest = began.elapsed().saturating_mul(RESTS).min(longest);
+                job.tell_when_changed(&watch, rest);
+            }
         });
     if spawned.is_err() {
         client
@@ -95,8 +77,54 @@ pub fn list_folder(
     }
 }
 
+fn followed(folder: &Path) -> Option<FolderWatch> {
+    match FolderWatch::start(folder) {
+        Ok(watch) => Some(watch),
+        Err(error) if error.kind() == io::ErrorKind::NotADirectory => None,
+        Err(error) => {
+            log::warn!("can't follow {}: {error}", folder.display());
+            None
+        }
+    }
+}
+
+fn read_and_send(
+    job: &ListingJob,
+    (id, path): (ListingId, &Path),
+    shown: &Shown,
+    inner: &dyn InnerFolders,
+    sizer: Option<&FolderSizer>,
+) {
+    let (order, hidden) = (shown.order, shown.hidden);
+    let cancelled = || job.cancelled();
+    let entries = match list::read_folder(path, cancelled) {
+        Ok(entries) => list::keep_named(list::keep_shown(entries, hidden), &shown.filter),
+        Err(Stopped::Unreadable(reason)) => {
+            let elsewhere = (shown.archives == Archives::Enter)
+                .then(|| listed_inside(inner, (path, reason), order, hidden))
+                .flatten()
+                .map(|listed| list::keep_named_known(listed, &shown.filter))
+                .and_then(|listed| order::arrange_known(listed, order, job.kinds(), cancelled));
+            let place = (id, path.to_path_buf());
+            send_inner(job, place, elsewhere.unwrap_or(Err(reason)));
+            return;
+        }
+        Err(Stopped::Cancelled) => return,
+    };
+    if let Some(sizer) = sizer {
+        sizes::list_measured(job, (id, path.to_path_buf()), entries, order, sizer);
+    } else if let Some(entries) = order::arrange(path, entries, order, job.kinds(), cancelled) {
+        job.send(Listing {
+            id,
+            path: path.to_path_buf(),
+            entries: entries.into(),
+            folders: None,
+        });
+    }
+}
+
 fn listed_inside(
-    inner: &Arc<dyn InnerFolders>,
+    inner: &dyn InnerFolders,
     (path, reason): (&Path, Unreadable),
     order: Order,
     hidden: HiddenFiles,

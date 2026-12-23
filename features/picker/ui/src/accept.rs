@@ -312,15 +312,19 @@ impl PickerPart {
                 .copied
                 .as_ref()
                 .is_some_and(|(_, copied)| copied == text);
-            if unchanged {
+            if !unchanged {
+                pick.copied = None;
+            } else if reordered {
                 self.selection_changed(cx);
             } else {
-                pick.copied = None;
+                self.selection_read_again(cx);
             }
             return;
         }
         pick.conflict = None;
-        pick.problem = None;
+        if !same_folder {
+            pick.problem = None;
+        }
         let copied = pick.copied.take();
         let left_behind = pick.mode != Mode::Save
             && copied.is_some_and(|(_, copied)| copied == pick.name.read(cx).text());

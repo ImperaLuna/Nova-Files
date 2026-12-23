@@ -324,7 +324,33 @@ impl PickerPart {
             .update(cx, |nav, cx| nav.go(Location::Folder(path), cx));
     }
 
+    fn selected_files(&self, cx: &App) -> Vec<(EntryId, String)> {
+        let entries = self.host.entries.read(cx);
+        entries
+            .selected()
+            .into_iter()
+            .filter(|entry| entry.kind == EntryKind::File)
+            .map(|entry| (entry.id, entry.name.to_string_lossy().into_owned()))
+            .collect()
+    }
+
+    pub(crate) fn selection_read_again(&mut self, cx: &mut Context<Self>) {
+        let (ids, names): (Vec<EntryId>, Vec<String>) = self.selected_files(cx).into_iter().unzip();
+        let text = names_text(&names);
+        let Some(pick) = &mut self.pick else { return };
+        if !ids.is_empty() && pick.name.read(cx).text() == text {
+            pick.copied = Some((ids, text));
+            return;
+        }
+        let naming = pick.naming;
+        self.selection_changed(cx);
+        if let Some(pick) = &mut self.pick {
+            pick.naming = naming;
+        }
+    }
+
     pub(crate) fn selection_changed(&mut self, cx: &mut Context<Self>) {
+        let files = self.selected_files(cx);
         let (listing, ids) = {
             let entries = self.host.entries.read(cx);
             let ids: Vec<EntryId> = entries.selected().iter().map(|entry| entry.id).collect();
@@ -337,16 +363,6 @@ impl PickerPart {
             cx.notify();
             return;
         }
-        let entries = listing
-            .as_ref()
-            .map(|shown| &*shown.entries)
-            .unwrap_or_default();
-        let files: Vec<(EntryId, String)> = ids
-            .iter()
-            .filter_map(|&id| entry_at(entries, id))
-            .filter(|entry| entry.kind == EntryKind::File)
-            .map(|entry| (entry.id, entry.name.to_string_lossy().into_owned()))
-            .collect();
         pick.conflict = None;
         pick.recheck = None;
         pick.jump = None;
