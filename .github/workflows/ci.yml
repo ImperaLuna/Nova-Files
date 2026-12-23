@@ -117,8 +117,9 @@ jobs:
       - name: drop what the checks didn't use
         if: github.ref == 'refs/heads/main'
         run: nix store gc
+      # Also when a check failed, so what did build isn't built again.
       - name: save the Nix store
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && !cancelled()
         uses: nix-community/cache-nix-action/save@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
           primary-key: checks-${{ steps.key.outputs.dependencies }}-${{ github.sha }}
