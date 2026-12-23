@@ -57,8 +57,10 @@ jobs:
     name: nix flake check
     needs: stack-guard
     runs-on: ubuntu-latest
-    # A normal run takes 2 to 17 minutes; a hung one stops here.
-    timeout-minutes: 30
+    # A normal run takes 2 to 17 minutes; a hung one stops here. Main gets
+    # longer: only a run on main that finishes saves the cache, and one
+    # without a cache to start from can take over 30 minutes.
+    timeout-minutes: ${{ github.ref == 'refs/heads/main' && 60 || 30 }}
     steps:
       - uses: actions/checkout@v5
         with:
