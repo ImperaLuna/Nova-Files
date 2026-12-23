@@ -143,6 +143,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The push at the end needs the history since `cached`.
+          fetch-depth: 0
           persist-credentials: false
       # The files the compiled dependencies come from.
       - name: dependencies key
@@ -180,14 +182,6 @@ jobs:
         env:
           CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
         run: cachix push "$CACHIX_CACHE" "$RUNNER_TEMP"/release/result*
-      - name: move the cached branch to this commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/cached" \
-            -f sha="$GITHUB_SHA" -F force=false ||
-            gh api "repos/$GITHUB_REPOSITORY/git/refs" \
-              -f ref=refs/heads/cached -f sha="$GITHUB_SHA"
       - name: drop what the build didn't use
         if: steps.cache.outputs.hit-primary-key != 'true'
         run: nix store gc
@@ -196,3 +190,11 @@ jobs:
         uses: nix-community/cache-nix-action/save@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
           primary-key: release-${{ steps.key.outputs.dependencies }}
+      # With git: the API refuses this token when a workflow file changed since
+      # `cached`, even one main already has.
+      - name: move the cached branch to this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" push origin "$GITHUB_SHA:refs/heads/cached"
