@@ -5,10 +5,10 @@
 # one feature publishes for the others. It never touches the disk.
 #
 # Allowed outside crates:
-# - chrono
 # - futures
 # - gpui
 # - image
+# - jiff
 # - unicode-segmentation
 #
 # Allowed workspace crates:
@@ -27,10 +27,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-chrono = "0.4.45"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 gpui.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+jiff.workspace = true
 nova-files-api.workspace = true
 nova-files-messages.workspace = true
 unicode-segmentation = "1.13.3"

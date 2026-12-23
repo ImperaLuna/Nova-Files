@@ -6,7 +6,8 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
-use chrono::{Local, NaiveDateTime, TimeZone as _};
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
 use nova_files_api::EntryKind;
 use nova_files_trash_api::Trashed;
 use rustix::fs::OFlags;
@@ -191,12 +192,10 @@ fn parse(text: &[u8]) -> Option<(PathBuf, Option<SystemTime>)> {
 }
 
 fn date(value: &[u8]) -> Option<SystemTime> {
-    let text = std::str::from_utf8(value).ok()?;
-    let naive = NaiveDateTime::parse_from_str(text, DATE_FORMAT).ok()?;
-    Local
-        .from_local_datetime(&naive)
-        .earliest()
+    DateTime::strptime(DATE_FORMAT, value)
+        .and_then(|wall| TimeZone::system().to_timestamp(wall))
         .map(SystemTime::from)
+        .ok()
 }
 
 #[cfg(test)]

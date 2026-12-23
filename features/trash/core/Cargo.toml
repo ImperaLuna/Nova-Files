@@ -5,7 +5,7 @@
 # sets replaced files aside for other jobs.
 #
 # Allowed outside crates:
-# - chrono
+# - jiff
 # - log
 # - rustix
 #
@@ -30,7 +30,7 @@ workspace = true
 
 [dependencies]
 # The trash spec's DeletionDate is local time: the system time zone.
-chrono = "0.4.45"
+jiff.workspace = true
 log = { version = "0.4.35", features = ["std"] }
 # Opens a trash folder by handle, looks at its owner and mount, and renames
 # without replacing.

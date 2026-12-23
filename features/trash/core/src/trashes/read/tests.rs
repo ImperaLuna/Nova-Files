@@ -1,7 +1,7 @@
 use super::*;
 use crate::trashes::{Trashes, info_text};
+use jiff::Timestamp;
 use nova_files_test_folder::TestFolder;
-use std::time::{Duration, UNIX_EPOCH};
 
 fn trash(folder: &TestFolder, name: &str, top: Option<&Path>) -> TrashFolder {
     let root = folder.path().join(name);
@@ -24,7 +24,7 @@ fn put(trash: &TrashFolder, stored: &str, info: &[u8]) -> PathBuf {
 fn lists_what_a_trash_holds_from_its_info_files() {
     let folder = TestFolder::new("read-list");
     let home = trash(&folder, "Trash", None);
-    let when = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let when = Timestamp::from_second(1_700_000_000).unwrap();
     let file = put(
         &home,
         "a.txt",
@@ -46,13 +46,13 @@ fn lists_what_a_trash_holds_from_its_info_files() {
             Trashed {
                 item: file,
                 original: "/home/me/a b.txt".into(),
-                deleted: Some(when),
+                deleted: Some(when.into()),
                 kind: EntryKind::File,
             },
             Trashed {
                 item: home.files().join("pics"),
                 original: "/home/me/pics".into(),
-                deleted: Some(when),
+                deleted: Some(when.into()),
                 kind: EntryKind::Folder,
             },
         ]
@@ -111,8 +111,8 @@ DeletionDate=2024-03-01T10:20:30\r\n[Other]\r\nPath=/not-this\r\n";
     let listed = list(&home);
 
     assert_eq!(listed[0].original, PathBuf::from("/café menu"));
-    let naive = NaiveDateTime::parse_from_str("2024-03-01T10:20:30", DATE_FORMAT).unwrap();
-    let local = Local.from_local_datetime(&naive).earliest().unwrap();
+    let wall = jiff::civil::date(2024, 3, 1).at(10, 20, 30, 0);
+    let local = TimeZone::system().to_timestamp(wall).unwrap();
     assert_eq!(listed[0].deleted, Some(SystemTime::from(local)));
 }
 
@@ -155,8 +155,8 @@ fn the_first_path_and_date_win() {
     let listed = list(&home);
 
     assert_eq!(listed[0].original, PathBuf::from("/first"));
-    let naive = NaiveDateTime::parse_from_str("2024-03-01T10:20:30", DATE_FORMAT).unwrap();
-    let local = Local.from_local_datetime(&naive).earliest().unwrap();
+    let wall = jiff::civil::date(2024, 3, 1).at(10, 20, 30, 0);
+    let local = TimeZone::system().to_timestamp(wall).unwrap();
     assert_eq!(listed[0].deleted, Some(SystemTime::from(local)));
 }
 

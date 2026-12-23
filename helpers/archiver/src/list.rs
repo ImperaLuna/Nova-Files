@@ -1,6 +1,9 @@
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
 
+use jiff::Timestamp;
+use jiff::civil::DateTime;
+use jiff::tz::Offset;
 use zip::ZipArchive;
 use zip::extra_fields::ExtraField;
 
@@ -92,9 +95,10 @@ pub fn zip_modified<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> (i64, Clock) 
     if let Some(unix) = unix {
         return (i64::from(unix), Clock::Utc);
     }
-    let wall = chrono::NaiveDateTime::try_from(entry.last_modified().unwrap_or_default())
-        .or_else(|_| chrono::NaiveDateTime::try_from(zip::DateTime::default()))
-        .map_or(0, |time| time.and_utc().timestamp());
+    let wall = DateTime::try_from(entry.last_modified().unwrap_or_default())
+        .or_else(|_| DateTime::try_from(zip::DateTime::default()))
+        .and_then(|time| Offset::UTC.to_timestamp(time))
+        .map_or(0, Timestamp::as_second);
     (wall, Clock::Local)
 }
 

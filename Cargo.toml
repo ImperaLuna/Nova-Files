@@ -17,6 +17,8 @@ repository = "https://github.com/ImperaLuna/Nova-Files"
 publish = false
 
 [workspace.dependencies]
+# Local time, in the system's zone from TZ or /etc/localtime.
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 nova-files = { path = "app" }
 nova-files-api = { path = "framework/base" }
 nova-files-archives-api = { path = "features/archives/api" }

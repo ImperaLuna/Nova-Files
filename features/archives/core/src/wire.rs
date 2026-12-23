@@ -2,7 +2,8 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Local, TimeZone as _};
+use jiff::Timestamp;
+use jiff::tz::{Offset, TimeZone};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveKind {
@@ -88,9 +89,9 @@ fn entry(record: &[&[u8]; FIELDS]) -> Option<ArchiveEntry> {
 }
 
 fn from_local(wall: i64) -> i64 {
-    DateTime::from_timestamp(wall, 0)
-        .and_then(|utc| Local.from_local_datetime(&utc.naive_utc()).earliest())
-        .map_or(wall, |local| local.timestamp())
+    Timestamp::from_second(wall)
+        .and_then(|time| TimeZone::system().to_timestamp(Offset::UTC.to_datetime(time)))
+        .map_or(wall, Timestamp::as_second)
 }
 
 fn number<T: std::str::FromStr>(field: &[u8]) -> Option<T> {
@@ -143,12 +144,8 @@ mod tests {
         let wall = 1_700_000_000;
         let bytes = b"f\x000\x000\x001700000000\x00l\x00420\x00a\x00\x00";
         let read = entries(bytes).unwrap()[0].modified;
-        let offset = Local
-            .timestamp_opt(read, 0)
-            .unwrap()
-            .offset()
-            .local_minus_utc();
-        assert_eq!(read + i64::from(offset), wall);
+        let offset = TimeZone::system().to_offset(Timestamp::from_second(read).unwrap());
+        assert_eq!(read + i64::from(offset.seconds()), wall);
     }
 
     #[test]

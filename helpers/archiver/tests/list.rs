@@ -194,14 +194,7 @@ fn zip_from_dos_gets_permissions_from_its_attributes() {
     let entries = archiver().list(&path).unwrap();
     assert_eq!(entries[0].mode, 0o775);
     assert_eq!(entries[1].mode, 0o664);
-    let first_dos_day = chrono::NaiveDate::from_ymd_opt(1980, 1, 1)
-        .unwrap()
-        .and_hms_opt(0, 0, 0)
-        .unwrap();
-    let local = chrono::TimeZone::from_local_datetime(&chrono::Local, &first_dos_day)
-        .earliest()
-        .unwrap();
-    assert_eq!(entries[1].modified, local.timestamp());
+    assert_eq!(entries[1].modified, local_seconds("1980-01-01 00:00:00"));
 }
 
 #[test]

@@ -3,9 +3,9 @@
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::Path;
-use std::time::SystemTime;
 
-use chrono::{DateTime, Local};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 
 use nova_files_disk::percent;
 
@@ -18,7 +18,7 @@ const PLAIN_MARKS: &[u8] = b"-._~/";
 
 pub(super) const DATE_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 
-pub fn info_text(path: &Path, when: SystemTime) -> Vec<u8> {
+pub fn info_text(path: &Path, when: Timestamp) -> Vec<u8> {
     let mut text = Vec::new();
     text.extend_from_slice(HEADER.as_bytes());
     text.push(b'\n');
@@ -37,9 +37,9 @@ pub(super) fn escape(bytes: &[u8]) -> Vec<u8> {
     })
 }
 
-fn date(when: SystemTime) -> String {
-    DateTime::<Local>::from(when)
-        .format(DATE_FORMAT)
+fn date(when: Timestamp) -> String {
+    when.to_zoned(TimeZone::system())
+        .strftime(DATE_FORMAT)
         .to_string()
 }
 
@@ -61,15 +61,13 @@ pub fn stored_name(name: &OsStr, attempt: u32) -> OsString {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, UNIX_EPOCH};
-
-    use chrono::{NaiveDateTime, TimeZone as _};
+    use jiff::civil::DateTime;
 
     use super::*;
 
     #[test]
     fn writes_the_path_escaped_and_the_date() {
-        let when = UNIX_EPOCH + Duration::from_secs(1_794_285_499);
+        let when = Timestamp::from_second(1_794_285_499).unwrap();
         let path = Path::new(OsStr::from_bytes(b"/home/me/My Photos/caf\xe9 100%.txt"));
 
         let text = info_text(path, when);
@@ -86,13 +84,12 @@ mod tests {
 
     #[test]
     fn the_date_is_local_time_to_the_second() {
-        let when = UNIX_EPOCH + Duration::from_secs(1_794_285_499);
+        let when = Timestamp::from_second(1_794_285_499).unwrap();
 
         let written = date(when);
 
-        let read = NaiveDateTime::parse_from_str(&written, DATE_FORMAT).unwrap();
-        let back = Local.from_local_datetime(&read).earliest().unwrap();
-        assert_eq!(SystemTime::from(back), when);
+        let read = DateTime::strptime(DATE_FORMAT, &written).unwrap();
+        assert_eq!(TimeZone::system().to_timestamp(read).unwrap(), when);
         assert_eq!(written.len(), "2026-11-10T04:38:19".len());
     }
 

@@ -20,6 +20,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use ending::Ending;
+use jiff::tz::TimeZone;
 use rustix::fs::{Mode, OFlags};
 use sandbox::Grant;
 use seven::Seven;
@@ -126,7 +127,7 @@ fn run_extract(
     };
     let umask = rustix::process::umask(Mode::empty());
     rustix::process::umask(umask);
-    chrono::Local::now();
+    let zone = TimeZone::system();
     let locked_in = folder.try_clone().map_err(Into::into).and_then(|unpack| {
         let mut grants = seven_grants(seven, &archive)?;
         grants.push(sandbox::unpacking(unpack));
@@ -147,6 +148,7 @@ fn run_extract(
         into,
         folder: folder_path,
         picked,
+        zone: &zone,
     };
     let ending = extract::extract(archive, target, seven, &mut out);
     if out.flush().is_err() {
@@ -210,7 +212,7 @@ fn run_compress(
         return Ending::Usage;
     };
     let password = (!password.is_empty()).then_some(password);
-    chrono::Local::now();
+    let zone = TimeZone::system();
     if let Err(error) = sandbox::lock_in(grants) {
         writeln!(io::stderr(), "could not start the sandbox: {error}").ok();
         return Ending::Usage;
@@ -222,6 +224,7 @@ fn run_compress(
                 packing,
                 level,
                 password: password.as_deref(),
+                zone: &zone,
             };
             compress::compress(output, &sources, &recipe, &mut out)
         }

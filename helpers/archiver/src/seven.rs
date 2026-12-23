@@ -5,6 +5,9 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
 
+use jiff::civil::DateTime;
+use jiff::tz::Offset;
+
 use crate::ending::Ending;
 use crate::list::{FILE_MODE, FOLDER_MODE};
 use crate::progress::{Told, Unheard};
@@ -337,8 +340,8 @@ fn decimal(text: &[u8]) -> Option<u64> {
 
 fn wall_time(text: &[u8]) -> Option<i64> {
     let text = std::str::from_utf8(text.get(..TIME_LEN)?).ok()?;
-    let time = chrono::NaiveDateTime::parse_from_str(text, TIME).ok()?;
-    Some(time.and_utc().timestamp())
+    let time = DateTime::strptime(TIME, text).ok()?;
+    Some(Offset::UTC.to_timestamp(time).ok()?.as_second())
 }
 
 fn mode(letters: &[u8]) -> u32 {

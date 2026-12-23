@@ -5,8 +5,8 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
 
+use jiff::Timestamp;
 use nova_files_api::{Conflict, ConflictKind, Failure, Outcome};
 use nova_files_trash_api::{IN_TRASH, NO_TRASH};
 
@@ -232,7 +232,7 @@ fn send(
     if trash.root.starts_with(&original) {
         return Err(Refused::Failed(Failure::Unsupported));
     }
-    let text = info_text(trash.path_field(&original), SystemTime::now());
+    let text = info_text(trash.path_field(&original), Timestamp::now());
     let part = trash
         .info()
         .join(format!("{PART_PREFIX}{}-{index}", running.names));
