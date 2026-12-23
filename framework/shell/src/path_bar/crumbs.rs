@@ -105,12 +105,12 @@ pub fn page_crumbs(page: &PageRef, home: &Path, known: &KnownFolders) -> Vec<Cru
     crumbs
 }
 
-pub fn folded(widths: &[Pixels], more: Pixels, room: Pixels) -> Range<usize> {
+fn folded(widths: &[Pixels], more: Pixels, room: Pixels) -> Range<usize> {
     let all: Pixels = widths.iter().copied().sum();
-    if all <= room || widths.len() < 2 {
+    let last = widths.len().saturating_sub(1);
+    if all <= room || last == 0 {
         return 0..0;
     }
-    let last = widths.len() - 1;
     let mut left = all + more;
     for (index, width) in widths.iter().enumerate().take(last).skip(1) {
         left -= *width;
@@ -122,21 +122,26 @@ pub fn folded(widths: &[Pixels], more: Pixels, room: Pixels) -> Range<usize> {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct Space {
-    pub width: Pixels,
-    pub gap: Pixels,
-    pub least_gap: Pixels,
-    pub here_min: Pixels,
+pub(super) struct Space {
+    pub(super) width: Pixels,
+    pub(super) gap: Pixels,
+    pub(super) least_gap: Pixels,
+    pub(super) here_min: Pixels,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Fitted {
-    pub hidden: Range<usize>,
-    pub shows_more: bool,
-    pub end: Pixels,
+pub(super) struct Fitted {
+    pub(super) hidden: Range<usize>,
+    pub(super) shows_more: bool,
+    pub(super) end: Pixels,
 }
 
-pub fn fitted(widths: &[Pixels], more: Pixels, space: Space, held: Option<Range<usize>>) -> Fitted {
+pub(super) fn fitted(
+    widths: &[Pixels],
+    more: Pixels,
+    space: Space,
+    held: Option<Range<usize>>,
+) -> Fitted {
     let end = space.width - space.gap;
     let hidden = held
         .filter(|held| folded_width(widths, more, held) <= end)

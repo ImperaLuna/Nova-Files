@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, AvailableSpace, Bounds, Canvas, ClickEvent, Div, Entity,
+    Anchor, AnyElement, App, AvailableSpace, Bounds, Canvas, ClickEvent, Div, Entity, Half as _,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
     SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _, Window, anchored,
     canvas, deferred, div, point, prelude::FluentBuilder as _, px, transparent_black, uniform_list,
@@ -212,7 +212,7 @@ fn fit(mut row: Row, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) 
             AvailableSpace::Definite(bounds.size.height),
         );
         let taken = element.layout_as_root(space, window, cx);
-        let top = bounds.top() + (bounds.size.height - taken.height) / 2.0;
+        let top = bounds.top() + (bounds.size.height - taken.height).half();
         element.prepaint_at(point(left, top), window, cx);
         left += taken.width;
         placed.push(element);
