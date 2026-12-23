@@ -248,3 +248,4 @@ approval.
   the summary as a note, not as a finding.
 - Each finding names the steps that trigger it.
 - Don't flag ratios derived from theme values.
+
