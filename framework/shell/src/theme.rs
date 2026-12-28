@@ -81,6 +81,7 @@ mod share {
     pub const MARK: f32 = 0.34;
     pub const DROP: f32 = 0.16;
     pub const SCRIM: f32 = 0.72;
+    pub const STATUS_TEXT: f32 = 0.70;
     pub const CODE_KIND: f32 = 0.55;
     pub const CODE_COMMENT: f32 = 0.48;
 }
@@ -98,6 +99,8 @@ impl Colors {
             Mode::Light => thin(palette.fg, share::SHADOW_LIGHT),
         };
         let text_dim = into_bg(palette.fg, dim_share);
+        let status_text = |status| mix(color(status), share::STATUS_TEXT, color(palette.fg));
+        let danger = status_text(palette.error);
         Self {
             window: color(palette.bg),
             sheet: into_bg(palette.bg_alt, share::SHEET),
@@ -122,12 +125,12 @@ impl Colors {
             mark: thin(palette.primary, share::MARK),
             accept: color(palette.primary),
             on_accept: color(palette.on_accent),
-            danger: color(palette.error),
+            danger,
             glow: thin(palette.primary, share::GLOW),
             drop: thin(palette.primary, share::DROP),
             drop_edge: color(palette.primary),
             changed: color(palette.warning),
-            added: color(palette.success),
+            added: status_text(palette.success),
             tags: Tags::new(palette, text_dim),
             code: Code {
                 plain: into_bg(palette.fg, share::SOFT),
@@ -137,7 +140,7 @@ impl Colors {
                 number: color(palette.warning),
                 function: color(palette.info),
                 kind: mix(color(palette.info), share::CODE_KIND, color(palette.fg)),
-                tag: color(palette.error),
+                tag: danger,
                 attribute: mix(color(palette.warning), share::CODE_KIND, color(palette.fg)),
                 line_number: into_bg(palette.fg, share::FAINT),
             },
@@ -600,9 +603,21 @@ mod tests {
         assert_eq!(colors.accept, color(palette.primary));
         assert_eq!(colors.caret, color(palette.primary));
         assert_eq!(colors.on_accept, color(palette.on_accent));
-        assert_eq!(colors.danger, color(palette.error));
+        assert_eq!(colors.full, color(palette.error));
+        assert_eq!(
+            colors.danger,
+            mix(color(palette.error), share::STATUS_TEXT, color(palette.fg))
+        );
+        assert_eq!(colors.code.tag, colors.danger);
         assert_eq!(colors.changed, color(palette.warning));
-        assert_eq!(colors.added, color(palette.success));
+        assert_eq!(
+            colors.added,
+            mix(
+                color(palette.success),
+                share::STATUS_TEXT,
+                color(palette.fg)
+            )
+        );
         assert_eq!(colors.shadow, thin(palette.fg, share::SHADOW_LIGHT));
         let dark = Colors::default();
         assert_eq!(dark.shadow, thin(SHADOW_DARK_BASE, share::SHADOW_DARK));

@@ -96,7 +96,7 @@ fn drive_card(
                             .flex_none()
                             .text_size(text::PERCENT)
                             .font_weight(text::STRONG_WEIGHT)
-                            .text_color(if full { colors.full } else { colors.text })
+                            .text_color(if full { colors.danger } else { colors.text })
                             .child(format!("{percent}%")),
                     )
                 }),

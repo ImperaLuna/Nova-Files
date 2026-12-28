@@ -285,6 +285,6 @@ const fn number_tint(look: Look, colors: &Colors) -> Rgba {
     match look {
         Look::Plain => colors.text_dim,
         Look::On => colors.here,
-        Look::Danger => colors.full,
+        Look::Danger => colors.danger,
     }
 }
