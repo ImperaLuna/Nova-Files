@@ -25,6 +25,8 @@ const LIGHT: &str = "light";
 const THREAD_NAME: &str = "nova-files-nova";
 const LINE_MAX_BYTES: u64 = 64 * 1024;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+const ANSWER_WAIT: Duration = Duration::from_secs(5);
+const RESTART_GRACE: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy)]
 pub struct Waits {
@@ -35,8 +37,8 @@ pub struct Waits {
 impl Default for Waits {
     fn default() -> Self {
         Self {
-            answer: Duration::from_secs(5),
-            grace: Duration::from_secs(10),
+            answer: ANSWER_WAIT,
+            grace: RESTART_GRACE,
         }
     }
 }
