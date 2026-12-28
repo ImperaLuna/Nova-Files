@@ -31,6 +31,7 @@ fn program(address: &str, args: &[&str]) -> Command {
         .env_remove(nova_files::FRAME_TRACE_VARIABLE)
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
+        .env_remove("XDG_RUNTIME_DIR")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());

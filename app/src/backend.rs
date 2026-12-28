@@ -3,6 +3,7 @@ mod ops;
 mod run;
 
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -29,6 +30,7 @@ pub use run::{emitted_types, routed_types};
 
 pub const IDLE_EXIT: Duration = Duration::from_mins(3);
 
+const RUNTIME_VAR: &str = "XDG_RUNTIME_DIR";
 const THREAD_NAME: &str = "nova-files-core";
 const SETTINGS_LISTENER: ClientId = ClientId(u64::MAX);
 
@@ -41,14 +43,39 @@ pub fn spawn() -> io::Result<RunningCore> {
     spawn_with_idle_exit(IDLE_EXIT)
 }
 
-pub fn spawn_with_idle_exit(idle_exit: Duration) -> io::Result<RunningCore> {
-    spawn_with_archiver(
-        idle_exit,
-        Home::from_env(),
-        Thumbnails::from_env(),
-        IndexPlace::from_env(),
-        Archiver::from_env(),
+struct Parts {
+    home: Option<Home>,
+    thumbnails: Option<Thumbnails>,
+    index: Option<IndexPlace>,
+    archiver: Option<Archiver>,
+    nova: Option<PathBuf>,
+}
+
+impl Parts {
+    fn from_env() -> Self {
+        Self {
+            home: Home::from_env(),
+            thumbnails: Thumbnails::from_env(),
+            index: IndexPlace::from_env(),
+            archiver: Archiver::from_env(),
+            nova: None,
+        }
+    }
+}
+
+pub fn spawn_following_nova() -> io::Result<RunningCore> {
+    let runtime = std::env::var_os(RUNTIME_VAR).map(PathBuf::from);
+    start(
+        IDLE_EXIT,
+        Parts {
+            nova: runtime.filter(|runtime| runtime.is_absolute()),
+            ..Parts::from_env()
+        },
     )
+}
+
+pub fn spawn_with_idle_exit(idle_exit: Duration) -> io::Result<RunningCore> {
+    start(idle_exit, Parts::from_env())
 }
 
 pub fn spawn_with(
@@ -67,6 +94,26 @@ pub fn spawn_with_archiver(
     index: Option<IndexPlace>,
     archiver: Option<Archiver>,
 ) -> io::Result<RunningCore> {
+    start(
+        idle_exit,
+        Parts {
+            home,
+            thumbnails,
+            index,
+            archiver,
+            nova: None,
+        },
+    )
+}
+
+fn start(idle_exit: Duration, parts: Parts) -> io::Result<RunningCore> {
+    let Parts {
+        home,
+        thumbnails,
+        index,
+        archiver,
+        nova,
+    } = parts;
     let (connector, receiver) = nova_files_api::channel();
     let searcher = Searcher::new(index, home.as_ref().map(|home| home.folder.clone()));
     let window_state =
@@ -74,7 +121,7 @@ pub fn spawn_with_archiver(
     let seven = archiver.as_ref().is_some_and(Archiver::has_seven);
     let inside = Arc::new(inside::Inside::new(
         archiver.clone(),
-        inside::opened_folder(std::env::var_os("XDG_RUNTIME_DIR")),
+        inside::opened_folder(std::env::var_os(RUNTIME_VAR)),
     ));
     let jobs = ops::jobs(
         home.as_ref().map(|home| home.state.as_path()),
@@ -88,6 +135,10 @@ pub fn spawn_with_archiver(
             let config = home.as_ref().map(|home| home.config.as_path());
             let settings = nova_files_settings_core::Store::open(config);
             let theme = nova_files_look_core::theme::Store::open(config);
+            let theme = match &nova {
+                Some(runtime) => theme.following_nova(runtime),
+                None => theme,
+            };
             settings.listen(SETTINGS_LISTENER, &theme.follower());
             let places = nova_files_places_core::Store::open(home.clone());
             let gathered = nova_files_gathered_core::Store::open(home.clone());

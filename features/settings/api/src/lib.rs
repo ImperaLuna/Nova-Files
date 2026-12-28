@@ -62,7 +62,8 @@ pub struct Settings {
 /// Which colors the windows use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Appearance {
-    /// Whichever the desktop prefers; dark when it says nothing.
+    /// Nova's while it runs, else whichever the desktop prefers; dark when
+    /// neither says.
     #[default]
     System,
     Light,
