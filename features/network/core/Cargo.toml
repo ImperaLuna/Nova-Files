@@ -11,6 +11,7 @@
 # - nova-files-api
 # - nova-files-disk
 # - nova-files-network-api
+# - nova-files-transfer-api
 
 [package]
 name = "nova-files-network-core"
@@ -28,6 +29,7 @@ log = { version = "0.4.35", features = ["std"] }
 nova-files-api.workspace = true
 nova-files-disk.workspace = true
 nova-files-network-api.workspace = true
+nova-files-transfer-api.workspace = true
 
 [dev-dependencies]
 nova-files-test-folder.workspace = true

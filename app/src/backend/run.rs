@@ -211,16 +211,29 @@ fn network(
     let (network, events) = (&setup.network, told.events());
     match command {
         network_api::Command::Watch => network.listen(client, events),
-        network_api::Command::Connect { id, share } => network.connect((client, id), events, share),
+        network_api::Command::Connect { id, share } => {
+            network.connect((client, id), events, &share)
+        }
         network_api::Command::Login { id, login } => {
-            network.login((client, id), login);
+            network.login((client, id), &login);
             Ok(())
         }
         network_api::Command::Cancel(id) => {
             network.cancel((client, id));
             Ok(())
         }
-        network_api::Command::Disconnect(share) => network.disconnect(events, share),
+        network_api::Command::Disconnect { share, anyway } => {
+            let copies = network.copies_in(&share, &setup.jobs.running());
+            if copies.items > 0 && !anyway {
+                let items = copies.items;
+                let result = Err(network_api::NetworkFailure::Copying { items });
+                return events.deliver(network_api::Event::Disconnected { share, result });
+            }
+            for job in copies.jobs {
+                setup.jobs.cancel(job);
+            }
+            network.disconnect(events, share)
+        }
         network_api::Command::Keep { share, keep } => {
             network.keep(share, keep);
             Ok(())

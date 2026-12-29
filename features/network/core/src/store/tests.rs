@@ -1,4 +1,4 @@
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Receiver, Sender};
 
 use nova_files_api::Password;
 use nova_files_network_api::AskLogin;
@@ -17,6 +17,7 @@ struct Scripted {
     connects: Script,
     seen: Mutex<Option<Seen>>,
     disconnected: Mutex<Vec<Share>>,
+    let_go: (Mutex<Sender<Share>>, Mutex<Receiver<Share>>),
 }
 
 struct Handle(Arc<Scripted>);
@@ -32,6 +33,7 @@ impl NetworkService for Handle {
 
     fn disconnect(&self, share: &Share) -> Result<(), NetworkFailure> {
         lock(&self.0.disconnected).push(share.clone());
+        lock(&self.0.let_go.0).send(share.clone()).ok();
         Ok(())
     }
 }
@@ -114,7 +116,9 @@ fn takes_the_right_password(share: &Share, ask: &AskLogin) -> Result<PathBuf, Ne
 
 fn store(connects: Script) -> (Store, Arc<Scripted>) {
     let store = Store::open(None);
+    let (sender, receiver) = mpsc::channel();
     let scripted = Arc::new(Scripted {
+        let_go: (Mutex::new(sender), Mutex::new(receiver)),
         connects,
         seen: Mutex::default(),
         disconnected: Mutex::default(),
@@ -139,7 +143,7 @@ fn done(result: Result<PathBuf, NetworkFailure>) -> Event {
 
 fn connect(store: &Store, client: &Client, name: &str) {
     store
-        .connect((ME, FIRST), &client.events, share(name))
+        .connect((ME, FIRST), &client.events, &share(name))
         .unwrap();
 }
 
@@ -160,9 +164,9 @@ fn a_wrong_login_is_asked_again_and_a_right_one_opens_the_next_share_too() {
     let client = Client::new();
     connect(&store, &client, "media");
     assert!(!asks_again(&client));
-    store.login((ME, FIRST), login("wrong", false));
+    store.login((ME, FIRST), &login("wrong", false));
     assert!(asks_again(&client));
-    store.login((ME, FIRST), login("right", false));
+    store.login((ME, FIRST), &login("right", false));
     assert_eq!(client.next(), done(Ok(folder("media"))));
 
     connect(&store, &client, "photos");
@@ -177,7 +181,7 @@ fn a_login_is_forgotten_once_its_server_has_no_connected_share() {
     client.list();
     connect(&store, &client, "media");
     asks_again(&client);
-    store.login((ME, FIRST), login("right", false));
+    store.login((ME, FIRST), &login("right", false));
     client.next();
     scripted.report(vec![connected("media")]);
     scripted.report(Vec::new());
@@ -197,9 +201,9 @@ fn only_a_remembered_login_that_worked_keeps_the_share() {
     client.list();
     connect(&store, &client, "media");
     asks_again(&client);
-    store.login((ME, FIRST), login("wrong", true));
+    store.login((ME, FIRST), &login("wrong", true));
     asks_again(&client);
-    store.login((ME, FIRST), login("right", true));
+    store.login((ME, FIRST), &login("right", true));
     assert_eq!(client.list().kept, [share("media")]);
     assert_eq!(client.next(), done(Ok(folder("media"))));
 }
@@ -211,7 +215,6 @@ fn giving_up_ends_the_question_and_whatever_connected_meanwhile_is_let_go() {
     connect(&store, &client, "media");
     asks_again(&client);
     store.cancel((ME, FIRST));
-    assert_eq!(client.next(), done(Err(NetworkFailure::Cancelled)));
 
     let (go, gate) = mpsc::channel::<()>();
     let gate = Mutex::new(gate);
@@ -222,8 +225,9 @@ fn giving_up_ends_the_question_and_whatever_connected_meanwhile_is_let_go() {
     connect(&store, &client, "media");
     store.cancel((ME, FIRST));
     go.send(()).unwrap();
-    assert_eq!(client.next(), done(Err(NetworkFailure::Cancelled)));
-    assert_eq!(*lock(&scripted.disconnected), [share("media")]);
+    let let_go = scripted.let_go.1.lock().unwrap().recv_timeout(WAIT);
+    assert_eq!(let_go, Ok(share("media")));
+    assert!(client.heard.try_recv().is_err());
 }
 
 #[test]
@@ -299,4 +303,85 @@ fn a_check_says_whether_the_folder_can_be_read() {
         let share = share(name);
         assert_eq!(client.next(), Event::Checked { share, answers });
     }
+}
+
+const OTHER: ClientId = ClientId(2);
+const SECOND: ConnectId = ConnectId(2);
+
+fn asks(client: &Client) -> ConnectId {
+    match client.next() {
+        Event::LoginNeeded { id, again, .. } => {
+            assert!(!again);
+            id
+        }
+        other => panic!("no login asked: {other:?}"),
+    }
+}
+
+#[test]
+fn a_second_window_shares_the_connect_and_takes_over_its_question() {
+    let (store, scripted) = store(Box::new(takes_the_right_password));
+    let (first, second) = (Client::new(), Client::new());
+    connect(&store, &first, "media");
+    assert_eq!(asks(&first), FIRST);
+    store
+        .connect((OTHER, SECOND), &second.events, &share("media"))
+        .unwrap();
+    store.cancel((ME, FIRST));
+    assert_eq!(asks(&second), SECOND);
+    store.login((OTHER, SECOND), &login("right", false));
+    let result = Ok(folder("media"));
+    let id = SECOND;
+    assert_eq!(second.next(), Event::Connected { id, result });
+    assert!(first.heard.try_recv().is_err());
+    assert!(lock(&scripted.disconnected).is_empty());
+}
+
+#[test]
+fn asking_again_after_giving_up_starts_over() {
+    let (entered, waits) = mpsc::channel();
+    let (go, gate) = mpsc::channel::<()>();
+    let held = Mutex::new((entered, gate));
+    let (store, _) = store(Box::new(move |share, ask| {
+        let result = takes_the_right_password(share, ask);
+        if result.is_err() {
+            let held = lock(&held);
+            held.0.send(()).ok();
+            held.1.recv_timeout(WAIT).ok();
+        }
+        result
+    }));
+    let client = Client::new();
+    connect(&store, &client, "media");
+    assert_eq!(asks(&client), FIRST);
+    store.cancel((ME, FIRST));
+    waits.recv_timeout(WAIT).unwrap();
+    store
+        .connect((ME, SECOND), &client.events, &share("media"))
+        .unwrap();
+    go.send(()).unwrap();
+    assert_eq!(asks(&client), SECOND);
+    store.login((ME, SECOND), &login("right", false));
+    let result = Ok(folder("media"));
+    assert_eq!(client.next(), Event::Connected { id: SECOND, result });
+}
+
+#[test]
+fn copies_in_a_connected_share_are_counted() {
+    let (store, scripted) = store(Box::new(takes_the_right_password));
+    let client = Client::new();
+    store.listen(ME, &client.events).unwrap();
+    scripted.report(vec![connected("media")]);
+    let into =
+        |folder: &str| nova_files_transfer_api::copy(vec!["/a".into(), "/b".into()], folder.into());
+    let running = [(JobId(1), into("/net/media")), (JobId(2), into("/home"))];
+    let copies = Copies {
+        items: 2,
+        jobs: vec![JobId(1)],
+    };
+    assert_eq!(store.copies_in(&share("media"), &running), copies);
+    assert_eq!(
+        store.copies_in(&share("other"), &running),
+        Copies::default()
+    );
 }

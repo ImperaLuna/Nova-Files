@@ -356,18 +356,6 @@ impl MainWindow {
         self.focus_later(field.map_or(FocusTo::List, FocusTo::Handle), cx);
     }
 
-    fn stay(&mut self, cx: &mut Context<Self>) {
-        if !self.waiting() {
-            return;
-        }
-        self.asked = None;
-        if let Some(refused) = self.requested.take() {
-            self.history.refused(&refused);
-        }
-        self.path_bar.update(cx, |bar, cx| bar.going(None, cx));
-        cx.notify();
-    }
-
     pub(crate) fn go_to_place(&mut self, place: &Location, cx: &mut Context<Self>) {
         match place {
             Location::Page(page) if page.is_start() => self.open_start(cx),

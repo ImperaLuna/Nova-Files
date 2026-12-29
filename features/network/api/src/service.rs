@@ -63,6 +63,8 @@ pub enum NetworkFailure {
     NoShare,
     /// The system has nothing that connects network folders (`GVfs`).
     NoService,
+    /// A copy to or from the share still runs, of this many items.
+    Copying { items: usize },
     /// Anything else, in the system's words.
     Failed(String),
 }

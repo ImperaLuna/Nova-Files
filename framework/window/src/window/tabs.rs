@@ -278,7 +278,7 @@ impl MainWindow {
             return false;
         }
         self.tabs.start_if_refused = None;
-        self.open_start(cx);
+        self.start_instead(cx);
         true
     }
 

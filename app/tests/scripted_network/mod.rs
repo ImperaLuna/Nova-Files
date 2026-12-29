@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
-use nova_files_api::{JobId, JobTag, Password};
+use nova_files_api::{Failure, JobId, JobTag, Outcome, Password, Tally};
 use nova_files_network_api::{
     Command as NetworkCommand, ConnectId, Connected, Event as NetworkEvent, Login, LoginAsked,
     NetworkFailure, NetworkList, Share,
@@ -71,8 +71,12 @@ impl<'a> Net<'a> {
     }
 
     fn arrive(&mut self, folder: &str) {
-        let (id, path) = self.core.next_listing().unwrap();
-        assert_eq!(path, Path::new(folder));
+        let (id, path) = loop {
+            let (id, path) = self.core.next_listing().unwrap();
+            if path == Path::new(folder) {
+                break (id, path);
+            }
+        };
         self.core.send(Event::FolderListed(Listing {
             id,
             path,
@@ -294,7 +298,7 @@ fn a_kept_folder_shows_unconnected_and_one_click_opens_it(cx: &mut TestAppContex
     assert!(net.drawn("network-0-button") && !net.drawn("network-1-button"));
 
     net.click("network-0-button");
-    assert_eq!(net.sent(), [NetworkCommand::Disconnect(media())]);
+    assert_eq!(net.sent(), [disconnect(false)]);
     net.tell(network(&[], &["media", "photos"]));
     net.arrive(SHOWN);
     assert!(net.drawn("network-0"));
@@ -326,31 +330,98 @@ fn the_menu_keeps_a_folder_and_lets_it_go(cx: &mut TestAppContext) {
     }
 }
 
+fn disconnect(anyway: bool) -> NetworkCommand {
+    let share = media();
+    NetworkCommand::Disconnect { share, anyway }
+}
+
 #[gpui::test]
 fn a_disconnect_asks_only_while_a_copy_runs(cx: &mut TestAppContext) {
+    let mut net = Net::in_media(cx);
+    let copying = || NetworkEvent::Disconnected {
+        share: media(),
+        result: Err(NetworkFailure::Copying { items: 2 }),
+    };
+    net.click("network-0-button");
+    assert_eq!(net.sent(), [disconnect(false)]);
+    net.tell(copying());
+    assert_eq!(net.says().as_deref(), Some("media: still copying 2 items"));
+    net.click("island-cancel");
+    assert_eq!((net.says(), net.sent()), (None, vec![]));
+
+    net.tell(copying());
+    net.click("island-disconnect");
+    assert_eq!(net.sent(), [disconnect(true)]);
+}
+
+#[gpui::test]
+fn a_copy_the_server_broke_off_is_said_with_it(cx: &mut TestAppContext) {
     let mut net = Net::in_media(cx);
     let job = JobId(7);
     net.core.send(Event::JobStarted {
         tag: JobTag(1),
         job,
-        operation: copy(vec!["/a".into(), "/b".into()], FILMS.into()),
+        operation: copy(vec!["/a".into()], FILMS.into()),
+    });
+    net.core.send(Event::JobFinished {
+        job,
+        outcome: Outcome::Failed {
+            path: "/a".into(),
+            reason: Failure::Other,
+        },
+        changed: Vec::new(),
+        tally: Tally::default(),
     });
     net.cx.run_until_parked();
-    net.click("network-0-button");
-    assert_eq!(net.says().as_deref(), Some("media: still copying 2 items"));
-    net.click("island-cancel");
-    assert_eq!((net.says(), net.sent()), (None, vec![]));
+    assert_eq!(net.sent(), [NetworkCommand::Check(media())]);
+    net.tell(NetworkEvent::Checked {
+        share: media(),
+        answers: false,
+    });
+    assert_eq!(
+        net.says().as_deref(),
+        Some("nas: stopped answering, the copy didn't finish")
+    );
+}
 
-    net.click("network-0-button");
-    net.click("island-disconnect");
-    let mut cancelled = false;
-    let mut disconnected = false;
-    while let Some(message) = net.core.try_recv() {
-        cancelled |= message.command::<Command>() == Some(&Command::CancelJob(job));
-        disconnected |=
-            message.command::<NetworkCommand>() == Some(&NetworkCommand::Disconnect(media()));
-    }
-    assert!(cancelled && disconnected);
+#[gpui::test]
+fn the_start_page_shows_the_login_and_clicking_twice_connects_once(cx: &mut TestAppContext) {
+    let mut net = Net::open(cx, network(&[], &["media"]));
+    net.click("place-start");
+    assert!(net.view.read_with(net.cx, |view, _| view.is_on_start()));
+    net.click("network-0");
+    let (id, _) = net.connect_sent();
+    net.click("network-0");
+    assert_eq!(net.sent(), []);
+    net.ask_login(id, false);
+    assert!(net.drawn("login-password") && net.drawn("island-cancel"));
+    net.cx.simulate_input("right");
+    net.cx.simulate_keystrokes("enter");
+    let login = login("right", false);
+    assert_eq!(net.sent(), [NetworkCommand::Login { id, login }]);
+}
+
+#[gpui::test]
+fn going_to_start_gives_up_connecting(cx: &mut TestAppContext) {
+    let mut net = Net::open(cx, network(&[], &[]));
+    net.type_address("smb://nas/media");
+    let (id, _) = net.connect_sent();
+    net.click("place-start");
+    assert_eq!(net.sent(), [NetworkCommand::Cancel(id)]);
+    assert_eq!((net.typed(), net.says()), (None, None));
+}
+
+#[gpui::test]
+fn a_new_tab_on_a_slow_folder_falls_back_to_start(cx: &mut TestAppContext) {
+    let mut net = Net::in_media(cx);
+    net.view.update(net.cx, |view, cx| {
+        view.open_in_new_tab(FILMS.into(), cx);
+    });
+    net.cx.run_until_parked();
+    net.cx.executor().advance_clock(PAST_THE_WAIT);
+    net.cx.run_until_parked();
+    net.click("island-cancel");
+    assert!(net.view.read_with(net.cx, |view, _| view.is_on_start()));
 }
 
 #[gpui::test]
@@ -375,6 +446,8 @@ fn a_slow_folder_says_so_after_a_second_and_can_be_left(cx: &mut TestAppContext)
     }));
     net.cx.run_until_parked();
     assert_eq!(net.folder(), Path::new(MEDIA));
+    let read_again = net.core.next_listing().map(|(_, path)| path);
+    assert_eq!(read_again.as_deref(), Some(Path::new(MEDIA)));
 }
 
 #[gpui::test]

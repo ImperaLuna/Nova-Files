@@ -1,25 +1,60 @@
-use std::sync::mpsc::Sender;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender};
 
-use nova_files_network_api::{Login, LoginAsked, Share};
+use nova_files_api::{ClientId, EventSink};
+use nova_files_network_api::{ConnectId, Login, LoginAsked, Share};
+
+pub type Asking = (ClientId, ConnectId);
+pub type Events = Arc<dyn EventSink>;
 
 pub struct Attempt {
     pub share: Share,
-    pub answers: Option<Sender<Login>>,
-    pub given_up: bool,
+    askers: Vec<(Asking, Events)>,
+    question: Option<(Asking, Sender<Login>)>,
+    given_up: bool,
 }
 
 impl Attempt {
-    pub const fn new(share: Share) -> Self {
+    pub fn new(share: Share, asking: Asking, events: Events) -> Self {
         Self {
             share,
-            answers: None,
+            askers: vec![(asking, events)],
+            question: None,
             given_up: false,
         }
     }
 
-    pub fn give_up(&mut self) {
-        self.given_up = true;
-        self.answers = None;
+    pub fn join(&mut self, asking: Asking, events: Events) {
+        self.askers.push((asking, events));
+    }
+
+    pub fn leave(&mut self, leaves: impl Fn(Asking) -> bool) {
+        self.askers.retain(|(asking, _)| !leaves(*asking));
+        self.question.take_if(|(asking, _)| leaves(*asking));
+    }
+
+    pub fn answer(&mut self, asking: Asking, login: &Login) {
+        if let Some((_, answers)) = self.question.take_if(|(asked, _)| *asked == asking) {
+            answers.send(login.clone()).ok();
+        }
+    }
+
+    pub fn ask(&mut self) -> Option<(ConnectId, Events, Receiver<Login>)> {
+        let Some((asking, events)) = self.askers.last() else {
+            self.given_up = true;
+            return None;
+        };
+        let (answers, answered) = mpsc::channel();
+        self.question = Some((*asking, answers));
+        Some((asking.1, Arc::clone(events), answered))
+    }
+
+    pub fn starts_over(&mut self) -> bool {
+        std::mem::take(&mut self.given_up) && !self.askers.is_empty()
+    }
+
+    pub fn into_askers(self) -> Vec<(Asking, Events)> {
+        self.askers
     }
 }
 

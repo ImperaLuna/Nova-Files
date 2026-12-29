@@ -4,4 +4,4 @@ mod attempt;
 mod kept;
 mod store;
 
-pub use store::Store;
+pub use store::{Copies, Store};

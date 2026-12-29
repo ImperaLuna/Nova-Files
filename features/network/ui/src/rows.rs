@@ -72,7 +72,7 @@ impl NetworkPart {
     fn disconnect_item(&self, share: &Share) -> RowItem {
         let share = share.clone();
         self.item(Icon::Eject, DISCONNECT, move |part, cx| {
-            part.disconnect(share.clone(), cx);
+            part.disconnect(share.clone(), false, cx);
         })
     }
 
@@ -110,7 +110,7 @@ fn row(
     let name = SharedString::from(shown.share.name.clone());
     let gone = part.is_gone(&shown.share);
     let row = match &shown.folder {
-        Some(folder) if !gone => {
+        Some(folder) if !gone || picker => {
             SidebarRow::new(id, Icon::Network, name, Location::Folder(folder.clone()))
         }
         _ => SidebarRow::acting(id, Icon::Network, name, part.open_item(shown, From::Row))

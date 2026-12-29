@@ -12,13 +12,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, Context, SharedString, Subscription, Task, WeakEntity};
-use nova_files_api::{Command as BaseCommand, Entry, Event as BaseEvent, Listing};
-use nova_files_network_api::{Command, Event, NetworkList, Share};
+use nova_files_api::{Entry, Event as BaseEvent, Listing};
+use nova_files_network_api::{Command, Event, NetworkFailure, NetworkList, Share};
 use nova_files_shell::assets::Icon;
 use nova_files_shell::{FolderRoot, Host, Location, NavEvent, Part, SidebarAt, Slots};
 
 use connecting::Connecting;
-use copies::Copies;
+use copies::{Broken, Copies};
 use waiting::Waiting;
 
 pub use island::Said;
@@ -31,6 +31,7 @@ pub struct NetworkPart {
     list: Arc<NetworkList>,
     showing: Option<Showing>,
     gone: Vec<Share>,
+    broken: Vec<Share>,
     copies: Copies,
     waiting: Option<Waiting>,
     arriving: Option<PathBuf>,
@@ -102,15 +103,19 @@ impl NetworkPart {
             Event::Network(list) => self.list_arrived(list, cx),
             Event::LoginNeeded { id, asked, again } => self.login_needed(id, asked, again, cx),
             Event::Connected { id, result } => self.connected(id, result, cx),
-            Event::Disconnected { share, result } => {
-                if let Err(failure) = result {
+            Event::Disconnected { share, result } => match result {
+                Ok(()) => {}
+                Err(NetworkFailure::Copying { items }) => {
+                    self.showing = Some(Showing::Copying { share, items });
+                }
+                Err(failure) => {
                     writeln!(io::stderr(), "nova-files: {share:?} stays: {failure:?}").ok();
                     let words = format!("Couldn't disconnect {}", share.name);
                     self.host
                         .island
                         .update(cx, |island, cx| island.note(words, None, cx));
                 }
-            }
+            },
             Event::Checked { share, answers } => self.checked(&share, answers, cx),
         }
         cx.notify();
@@ -138,25 +143,26 @@ impl NetworkPart {
         }
     }
 
-    pub fn disconnect(&mut self, share: Share, cx: &mut Context<Self>) {
-        let items = self
-            .folder_of(&share)
-            .map_or(0, |folder| self.copies.items_in(folder));
-        if items > 0 {
-            self.show(Some(Showing::Copying { share, items }), cx);
-        } else {
-            self.disconnect_now(share, cx);
+    pub fn disconnect(&mut self, share: Share, anyway: bool, cx: &mut Context<Self>) {
+        self.show(None, cx);
+        self.send(Command::Disconnect { share, anyway });
+    }
+
+    fn copy_broke(&mut self, broken: &Broken) {
+        let share = self
+            .list
+            .connected
+            .iter()
+            .find(|connected| broken.touches(&connected.folder))
+            .map(|connected| connected.share.clone());
+        if let Some(share) = share {
+            self.broken.push(share.clone());
+            self.send(Command::Check(share));
         }
     }
 
-    fn disconnect_now(&mut self, share: Share, cx: &mut Context<Self>) {
-        if let Some(folder) = self.folder_of(&share) {
-            for job in self.copies.jobs_in(folder) {
-                self.host.link.send(BaseCommand::CancelJob(job)).ok();
-            }
-        }
-        self.show(None, cx);
-        self.send(Command::Disconnect(share));
+    fn copy_is_broken(&self, share: &Share) -> bool {
+        self.broken.iter().any(|broken| broken.same_folder(share))
     }
 
     fn keep(&self, share: Share, keep: bool) {
@@ -172,7 +178,9 @@ impl NetworkPart {
     }
 
     fn watch(&mut self, event: &BaseEvent, cx: &mut Context<Self>) {
-        self.copies.watch(event);
+        if let Some(broken) = self.copies.watch(event) {
+            self.copy_broke(&broken);
+        }
         if let BaseEvent::FolderUnreadable { path, .. } = event {
             self.unreadable(path, cx);
         }
@@ -209,6 +217,7 @@ impl Part for NetworkPart {
             list: Arc::default(),
             showing: None,
             gone: Vec::new(),
+            broken: Vec::new(),
             copies: Copies::default(),
             waiting: None,
             arriving: None,

@@ -51,8 +51,10 @@ pub enum Command {
     Login { id: ConnectId, login: Login },
     /// Give up on connect `id`.
     Cancel(ConnectId),
-    /// Disconnect the share. The answer is [`Event::Disconnected`].
-    Disconnect(Share),
+    /// Disconnect the share. The answer is [`Event::Disconnected`]: with
+    /// [`NetworkFailure::Copying`] while a copy to or from it runs, unless
+    /// `anyway`, which cancels the copy first.
+    Disconnect { share: Share, anyway: bool },
     /// Show the share while it isn't connected too, or stop doing so.
     Keep { share: Share, keep: bool },
     /// Ask whether a connected share still answers. The answer is

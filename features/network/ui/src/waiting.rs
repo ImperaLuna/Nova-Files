@@ -152,6 +152,7 @@ impl NetworkPart {
 
     pub(crate) fn answers(&mut self, share: &Share, cx: &mut Context<Self>) {
         self.gone.retain(|gone| !gone.same_folder(share));
+        self.broken.retain(|broken| !broken.same_folder(share));
         let about = matches!(
             &self.showing,
             Some(Showing::Gone { share: gone, .. }) if gone.same_folder(share)

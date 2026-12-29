@@ -27,6 +27,7 @@ const LOGIN_NEEDED: &str = ": needs a login";
 const LOGIN_WRONG: &str = ": wrong name or password";
 const WAITING: &str = ": waiting for an answer";
 const GONE: &str = ": stopped answering";
+const GONE_COPYING: &str = ": stopped answering, the copy didn't finish";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Said {
@@ -45,7 +46,9 @@ impl Said {
             NetworkFailure::Unreachable => (Some(Self::Unreachable), true),
             NetworkFailure::NoShare => (Some(Self::NoShare(share)), false),
             NetworkFailure::NoService => (Some(Self::NoService), false),
-            NetworkFailure::Failed(_) => (Some(Self::Failed), true),
+            NetworkFailure::Copying { .. } | NetworkFailure::Failed(_) => {
+                (Some(Self::Failed), true)
+            }
         }
     }
 
@@ -77,7 +80,11 @@ impl NetworkPart {
             Showing::Gone {
                 share, checking, ..
             } => {
-                let words = if *checking { CONNECTING } else { GONE };
+                let words = match checking {
+                    true => CONNECTING,
+                    false if self.copy_is_broken(share) => GONE_COPYING,
+                    false => GONE,
+                };
                 (share.server.clone(), words.into())
             }
             Showing::Copying { share, items } => {
@@ -167,7 +174,7 @@ fn disconnect(share: Share, tint: Rgba, colors: &Colors, cx: &Context<NetworkPar
     worded("island-disconnect", DISCONNECT, colors)
         .text_color(tint)
         .on_click(cx.listener(move |part, _: &ClickEvent, _, cx| {
-            part.disconnect_now(share.clone(), cx);
+            part.disconnect(share.clone(), true, cx);
         }))
         .into_any_element()
 }

@@ -60,8 +60,13 @@ impl NetworkPart {
     }
 
     pub(crate) fn connect(&mut self, address: Address, from: From, cx: &mut Context<Self>) {
-        if let Some(Showing::Connecting(before)) = &self.showing {
-            self.send(Command::Cancel(before.id));
+        if let Some(Showing::Connecting(before)) = &mut self.showing {
+            if before.address == address {
+                before.from = from;
+                return;
+            }
+            let before = before.id;
+            self.send(Command::Cancel(before));
         }
         let id = ConnectId(self.host.asks.next());
         let share = address.share.clone();

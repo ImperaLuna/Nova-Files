@@ -83,3 +83,10 @@ fn a_share_s_address_reads_back_as_it() {
         assert_eq!(read(&address).unwrap().share, share, "{address}");
     }
 }
+
+#[test]
+fn a_password_in_an_address_is_left_out() {
+    let share = share("smb://me:hunter2@nas/media");
+    assert_eq!(share.user.as_deref(), Some("me"));
+    assert!(!share.address().contains("hunter2"));
+}

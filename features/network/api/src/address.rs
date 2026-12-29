@@ -37,7 +37,7 @@ pub struct Share {
     /// The port, when it isn't SMB's own.
     pub port: Option<u16>,
     pub name: String,
-    /// Who to connect as; `None` leaves it to whoever is asked. A user in
+    /// Who to connect as, never with a password; `None` leaves it to whoever is asked. A user in
     /// a domain is `domain;user`.
     pub user: Option<String>,
 }
@@ -144,7 +144,10 @@ type Host = (Option<String>, String, Option<u16>);
 
 fn host(text: &str) -> Option<Host> {
     let (user, host) = match text.rsplit_once(AFTER_USER) {
-        Some((user, host)) => (Some(plain(user)?), host),
+        Some((user, host)) => {
+            let name = user.split_once(BEFORE_PORT).map_or(user, |(name, _)| name);
+            (Some(plain(name)?), host)
+        }
         None => (None, text),
     };
     let (server, port) = match host.strip_prefix(BEFORE_LITERAL) {

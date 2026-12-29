@@ -9,6 +9,13 @@ use nova_files_shell::Location;
 
 impl MainWindow {
     pub fn open_start(&mut self, cx: &mut Context<Self>) {
+        self.went_elsewhere();
+        self.path_bar
+            .update(cx, |bar, cx| bar.stop_typing(false, cx));
+        self.start_instead(cx);
+    }
+
+    pub(super) fn start_instead(&mut self, cx: &mut Context<Self>) {
         self.history.leave();
         self.arrive_at_start(cx);
     }

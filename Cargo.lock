@@ -4075,6 +4075,7 @@ dependencies = [
  "nova-files-disk",
  "nova-files-network-api",
  "nova-files-test-folder",
+ "nova-files-transfer-api",
 ]
 
 [[package]]

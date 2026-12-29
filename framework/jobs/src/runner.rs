@@ -161,6 +161,13 @@ impl<K: JobKind<Op = Operation>> Jobs<K> {
         drop(running);
     }
 
+    pub fn running(&self) -> Vec<(JobId, Operation)> {
+        lock(&self.running)
+            .iter()
+            .map(|(&job, shared)| (job, shared.operation.clone()))
+            .collect()
+    }
+
     pub fn busy(&self) -> bool {
         !lock(&self.running).is_empty()
     }
