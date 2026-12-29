@@ -38,7 +38,7 @@ fn go(entries: &mut u64) -> impl FnMut(Extracting) -> Flow + '_ {
         match extracting {
             Extracting::Entry(_) => *entries += 1,
             Extracting::Waiting => waits += 1,
-            Extracting::Held => {}
+            Extracting::Bytes(_) | Extracting::Held => {}
         }
         if waits < MOST_WAITS {
             Flow::Go
@@ -470,4 +470,22 @@ fn a_picked_name_with_wildcards_is_taken_as_it_is() {
         .collect();
     landed.sort();
     assert_eq!(landed, ["report?.txt"]);
+}
+
+#[test]
+fn a_folder_7zip_cant_read_is_denied_and_nothing_is_made() {
+    let (_held, folder) = sources("denied");
+    let shut = folder.join("docs/inner");
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
+    let archive = folder.join("made.7z");
+    let recipe = Recipe {
+        packing: Packing::SevenZip,
+        level: 5,
+        password: None,
+    };
+    let mut entries = 0;
+    let made = archiver().compress(&[folder.join("docs")], &archive, &recipe, go(&mut entries));
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(made, Err(ArchiveFailure::Denied));
+    assert!(!archive.exists());
 }

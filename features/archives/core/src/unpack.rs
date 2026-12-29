@@ -17,11 +17,13 @@ const EXIT_TIME: Duration = Duration::from_secs(10);
 const EXTRACT: &str = "extract";
 const COMPRESS: &str = "compress";
 const DECIMAL: u32 = 10;
+const MORE: u8 = b'+';
 const READ_SIZE: usize = 4_096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Extracting {
     Entry(u64),
+    Bytes(u64),
     Waiting,
     Held,
 }
@@ -114,31 +116,44 @@ fn follow(
             Err(_) => return Err(ArchiveFailure::NotRead),
         };
         for &byte in &buffer[..read] {
-            if let Some(bytes) = line.take(byte)? {
-                steer(group, tell(Extracting::Entry(bytes)), tell)?;
+            if let Some(told) = line.take(byte)? {
+                steer(group, tell(told), tell)?;
             }
         }
     }
 }
 
 #[derive(Default)]
-struct Line(Option<u64>);
+struct Line {
+    more: bool,
+    number: Option<u64>,
+}
 
 impl Line {
-    fn take(&mut self, byte: u8) -> Result<Option<u64>, ArchiveFailure> {
+    fn take(&mut self, byte: u8) -> Result<Option<Extracting>, ArchiveFailure> {
         if byte == b'\n' {
-            return self.0.take().map(Some).ok_or(ArchiveFailure::Broken);
+            let line = std::mem::take(self);
+            let bytes = line.number.ok_or(ArchiveFailure::Broken)?;
+            return Ok(Some(if line.more {
+                Extracting::Bytes(bytes)
+            } else {
+                Extracting::Entry(bytes)
+            }));
+        }
+        if byte == MORE && !self.more && self.number.is_none() {
+            self.more = true;
+            return Ok(None);
         }
         let digit = char::from(byte)
             .to_digit(DECIMAL)
             .ok_or(ArchiveFailure::Broken)?;
         let number = self
-            .0
+            .number
             .unwrap_or_default()
             .checked_mul(u64::from(DECIMAL))
             .and_then(|number| number.checked_add(u64::from(digit)))
             .ok_or(ArchiveFailure::Broken)?;
-        self.0 = Some(number);
+        self.number = Some(number);
         Ok(None)
     }
 }
@@ -188,19 +203,24 @@ mod tests {
 
     const SETTLE: Duration = Duration::from_secs(5);
 
-    fn line(bytes: &[u8]) -> Result<Vec<u64>, ArchiveFailure> {
+    fn line(bytes: &[u8]) -> Result<Vec<Extracting>, ArchiveFailure> {
         let mut line = Line::default();
-        let mut numbers = Vec::new();
+        let mut told = Vec::new();
         for &byte in bytes {
-            numbers.extend(line.take(byte)?);
+            told.extend(line.take(byte)?);
         }
-        Ok(numbers)
+        Ok(told)
     }
 
     #[test]
-    fn lines_are_decimal_numbers() {
-        assert_eq!(line(b"12\n0\n"), Ok(vec![12, 0]));
-        assert_eq!(line(b"18446744073709551615\n"), Ok(vec![u64::MAX]));
+    fn lines_are_decimal_numbers_and_a_plus_means_the_entry_goes_on() {
+        use Extracting::{Bytes, Entry};
+        assert_eq!(line(b"12\n0\n"), Ok(vec![Entry(12), Entry(0)]));
+        assert_eq!(line(b"+7\n5\n"), Ok(vec![Bytes(7), Entry(5)]));
+        assert_eq!(line(b"18446744073709551615\n"), Ok(vec![Entry(u64::MAX)]));
+        assert_eq!(line(b"+\n"), Err(ArchiveFailure::Broken));
+        assert_eq!(line(b"++1\n"), Err(ArchiveFailure::Broken));
+        assert_eq!(line(b"1+\n"), Err(ArchiveFailure::Broken));
         assert_eq!(line(b"7"), Ok(Vec::new()));
         assert_eq!(line(b"18446744073709551616\n"), Err(ArchiveFailure::Broken));
         assert_eq!(line(b"\n"), Err(ArchiveFailure::Broken));

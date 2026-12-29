@@ -11,7 +11,7 @@ use zip::write::{FullFileOptions, ZipWriter};
 use zip::{AesMode, CompressionMethod};
 
 use crate::ending::Ending;
-use crate::progress::{Told, Unheard};
+use crate::progress::{Told, Unheard, Writing};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Packing {
@@ -57,6 +57,16 @@ enum Stopped {
 impl From<Unheard> for Stopped {
     fn from(Unheard: Unheard) -> Self {
         Self::Unheard
+    }
+}
+
+impl From<Stopped> for Ending {
+    fn from(stopped: Stopped) -> Self {
+        match stopped {
+            Stopped::Read(error) => Self::of_open(&error),
+            Stopped::Write(error) => Self::of_write(&error),
+            Stopped::Unheard => Self::Usage,
+        }
     }
 }
 
@@ -120,9 +130,7 @@ pub fn compress(
     };
     match result {
         Ok(()) => Ending::Done,
-        Err(Stopped::Read(error)) => Ending::of_open(&error),
-        Err(Stopped::Write(error)) => Ending::of_write(&error),
-        Err(Stopped::Unheard) => Ending::Usage,
+        Err(stopped) => stopped.into(),
     }
 }
 
@@ -132,6 +140,19 @@ fn zstd_level(level: Level) -> i32 {
 }
 
 type Itself = (u64, u64);
+
+pub fn file_bytes(sources: &[&Path]) -> Result<u64, Ending> {
+    let mut bytes = 0_u64;
+    for source in sources {
+        walk(source, Itself::default(), &mut |_, _, metadata| {
+            if metadata.is_file() {
+                bytes = bytes.saturating_add(metadata.len());
+            }
+            Ok(())
+        })?;
+    }
+    Ok(bytes)
+}
 
 fn walk(
     source: &Path,
@@ -179,7 +200,7 @@ fn tar_all<W: Write>(
     itself: Itself,
     told: &mut Told<'_, impl Write>,
 ) -> Result<W, Stopped> {
-    let mut builder = tar::Builder::new(output);
+    let mut builder = tar::Builder::new(Writing::new(output, told));
     builder.follow_symlinks(false);
     builder.mode(tar::HeaderMode::Complete);
     for source in sources {
@@ -188,14 +209,18 @@ fn tar_all<W: Write>(
             if !(kind.is_file() || kind.is_dir() || kind.is_symlink()) {
                 return Ok(());
             }
+            let size = if kind.is_file() { metadata.len() } else { 0 };
+            builder.get_mut().starts(size);
             builder
                 .append_path_with_name(path, OsStr::from_bytes(name))
                 .map_err(|error| sort(error, path))?;
-            told.done(if kind.is_file() { metadata.len() } else { 0 })
-                .map_err(Stopped::from)
+            builder.get_mut().ends().map_err(Stopped::from)
         })?;
     }
-    builder.into_inner().map_err(Stopped::Write)
+    builder
+        .into_inner()
+        .map(Writing::into_inner)
+        .map_err(Stopped::Write)
 }
 
 fn sort(error: io::Error, path: &Path) -> Stopped {
@@ -243,7 +268,7 @@ fn zip_all(
                     .compression_method(CompressionMethod::Stored)
                     .external_attributes(((FOLDER_TYPE + mode) << UNIX_SHIFT) + DOS_FOLDER);
                 zip.start_file_with_options(options).map_err(to_zip)?;
-                return told.done(0).map_err(Stopped::from);
+                return told.item().map_err(Stopped::from);
             }
             if kind.is_symlink() {
                 let target = fs::read_link(path).map_err(Stopped::Read)?;
@@ -254,7 +279,7 @@ fn zip_all(
                 zip.start_file_with_options(options).map_err(to_zip)?;
                 zip.write_all(target.as_os_str().as_bytes())
                     .map_err(Stopped::Write)?;
-                return told.done(0).map_err(Stopped::from);
+                return told.item().map_err(Stopped::from);
             }
             if !kind.is_file() {
                 return Ok(());
@@ -266,8 +291,8 @@ fn zip_all(
                 .compression_level(Some(level))
                 .external_attributes((FILE_TYPE + mode) << UNIX_SHIFT);
             zip.start_file_with_options(options).map_err(to_zip)?;
-            let bytes = copy(&mut file, &mut zip)?;
-            told.done(bytes).map_err(Stopped::from)
+            copy(&mut file, &mut zip, told)?;
+            told.item().map_err(Stopped::from)
         })?;
     }
     zip.finish()
@@ -276,17 +301,20 @@ fn zip_all(
         .map_err(Stopped::Write)
 }
 
-fn copy(from: &mut impl Read, to: &mut impl Write) -> Result<u64, Stopped> {
+fn copy(
+    from: &mut impl Read,
+    to: &mut impl Write,
+    told: &mut Told<'_, impl Write>,
+) -> Result<(), Stopped> {
     let mut buffer = vec![0; crate::unpack::BUFFER_SIZE];
-    let mut copied = 0;
     loop {
         let read = match from.read(&mut buffer) {
-            Ok(0) => return Ok(copied),
+            Ok(0) => return Ok(()),
             Ok(read) => read,
             Err(error) => return Err(Stopped::Read(error)),
         };
         to.write_all(&buffer[..read]).map_err(Stopped::Write)?;
-        copied += read as u64;
+        told.bytes(read as u64)?;
     }
 }
 

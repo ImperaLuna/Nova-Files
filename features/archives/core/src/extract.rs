@@ -173,6 +173,7 @@ pub fn steer(running: &mut Running, told: Extracting) -> Flow {
     let control = &running.shared.control;
     match told {
         Extracting::Entry(bytes) => running.reporter.item(bytes),
+        Extracting::Bytes(bytes) => running.reporter.bytes(bytes),
         Extracting::Waiting => {}
         Extracting::Held => {
             return if control.checkpoint().is_ok() {
