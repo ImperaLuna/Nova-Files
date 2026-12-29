@@ -3,7 +3,7 @@ use std::path::Path;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, HitboxBehavior, InteractiveElement as _, IntoElement,
     MouseButton, MouseDownEvent, ParentElement as _, ScrollEvent, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    StatefulInteractiveElement as _, Styled, Window, canvas, div, prelude::FluentBuilder as _,
     transparent_black, uniform_list,
 };
 
@@ -12,7 +12,7 @@ use nova_files_api::{Entry, EntryId, Listing, ListingId, Order, SortKey};
 use super::drop::inside_edge;
 use super::row::{
     Corners, Middle, cells, cursor_ring, detail, drags, entry_icon, entry_name, folder_aim, icon,
-    share_cell,
+    opens_file_menu, share_cell,
 };
 
 use nova_files_shell::{Allow, PageRef, Resizable, ShownColumn};
@@ -189,7 +189,11 @@ impl MainWindow {
                         );
                         entry_row(index, (listing_id, id), corners, &colors, cx)
                             .when_some(folder_at, |row, at| this.folder_target(row, at, cx))
-                            .when(on, |row| row.bg(colors.selected).text_color(colors.text))
+                            .when(on, |row| {
+                                opens_file_menu(row, (listing_id, id), cx)
+                                    .bg(colors.selected)
+                                    .text_color(colors.text)
+                            })
                             .child(line)
                             .when(this.cursor() == Some(index), |row| {
                                 row.relative().child(cursor_ring(&colors))
@@ -225,6 +229,15 @@ impl MainWindow {
         let colors = &Colors::of(cx);
         let hidden = entry.is_hidden();
         let row = self.entry_drag(at, entry, cx);
+        let part_name = self.parts.name_cell(entry, cx);
+        let field = self.parts.name_field(entry, cx);
+        let named = opens_file_menu(div(), at, cx)
+            .h_full()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .gap(size::NAME_GAP)
+            .when(part_name.is_some() || field.is_some(), Styled::flex_1);
         drags(div().id(("name-cell", index)), at, row, cx)
             .h_full()
             .flex()
@@ -242,33 +255,36 @@ impl MainWindow {
                 )
             })
             .child(
-                div()
-                    .flex_none()
-                    .when(hidden, |slot| slot.opacity(opacity::HIDDEN))
+                named
                     .child(
-                        self.parts
-                            .row_icon(entry, size::ROW_ICON, cx)
-                            .unwrap_or_else(|| {
-                                entry_icon(self.row_icon(index, entry.kind), colors)
+                        div()
+                            .flex_none()
+                            .when(hidden, |slot| slot.opacity(opacity::HIDDEN))
+                            .child(
+                                self.parts
+                                    .row_icon(entry, size::ROW_ICON, cx)
+                                    .unwrap_or_else(|| {
+                                        entry_icon(self.row_icon(index, entry.kind), colors)
+                                            .into_any_element()
+                                    }),
+                            ),
+                    )
+                    .child(part_name.unwrap_or_else(|| {
+                        field.map_or_else(
+                            || {
+                                entry_name(name.into(), marks, index, cx)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _: &MouseDownEvent, _, _| {
+                                            this.pressed_text = Some(at);
+                                        }),
+                                    )
                                     .into_any_element()
-                            }),
-                    ),
+                            },
+                            |field| rename_box(field, colors).into_any_element(),
+                        )
+                    })),
             )
-            .child(self.parts.name_cell(entry, cx).unwrap_or_else(|| {
-                self.parts.name_field(entry, cx).map_or_else(
-                    || {
-                        entry_name(name.into(), marks, index, cx)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _: &MouseDownEvent, _, _| {
-                                    this.pressed_text = Some(at);
-                                }),
-                            )
-                            .into_any_element()
-                    },
-                    |field| rename_box(field, colors).into_any_element(),
-                )
-            }))
     }
 
     fn empty_note(&self, colors: &Colors, cx: &Context<Self>) -> Option<impl IntoElement> {
@@ -364,13 +380,6 @@ fn entry_row(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.entry_pressed(entry, event.modifiers, cx);
-            }),
-        )
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                this.entry_right_clicked(entry, event.position, cx);
             }),
         )
         .debug_selector(move || format!("entry-{index}"))

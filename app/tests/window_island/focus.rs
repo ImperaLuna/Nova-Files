@@ -33,7 +33,7 @@ async fn the_arrows_move_the_ring_after_a_menu_a_rename_or_a_field_closes(cx: &m
     let (view, cx) = many(cx, &tree, &home).await;
 
     click(cx, "name-1");
-    right_click(cx, "entry-2");
+    right_click(cx, "name-2");
     cx.simulate_keystrokes("escape");
     arrows_move(&view, cx, "Esc on a menu");
 
