@@ -189,11 +189,7 @@ impl MainWindow {
                         );
                         entry_row(index, (listing_id, id), corners, &colors, cx)
                             .when_some(folder_at, |row, at| this.folder_target(row, at, cx))
-                            .when(on, |row| {
-                                opens_file_menu(row, (listing_id, id), cx)
-                                    .bg(colors.selected)
-                                    .text_color(colors.text)
-                            })
+                            .when(on, |row| selected_row(row, (listing_id, id), &colors, cx))
                             .child(line)
                             .when(this.cursor() == Some(index), |row| {
                                 row.relative().child(cursor_ring(&colors))
@@ -398,6 +394,17 @@ fn entry_row(
             row.rounded_bl(radius::ROW).rounded_br(radius::ROW)
         })
         .hover(|row| row.bg(colors.hover))
+}
+
+fn selected_row(
+    row: Stateful<Div>,
+    entry: (ListingId, EntryId),
+    colors: &Colors,
+    cx: &Context<MainWindow>,
+) -> Stateful<Div> {
+    opens_file_menu(row, entry, cx)
+        .bg(colors.selected)
+        .text_color(colors.text)
 }
 
 impl MainWindow {
