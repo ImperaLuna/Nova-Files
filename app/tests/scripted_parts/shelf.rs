@@ -279,7 +279,7 @@ fn part_items_join_the_sheet_and_entry_menus_where_they_apply(cx: &mut TestAppCo
     assert!(!labels(&view, cx).contains(&"Poke".to_owned()));
 
     cx.simulate_keystrokes("escape");
-    let entry = cx.debug_bounds("entry-0").unwrap().center();
+    let entry = cx.debug_bounds("name-0").unwrap().center();
     right_click_at(cx, entry);
     assert!(labels(&view, cx).contains(&"Poke".to_owned()));
 }
@@ -288,7 +288,7 @@ fn part_items_join_the_sheet_and_entry_menus_where_they_apply(cx: &mut TestAppCo
 fn a_placed_part_item_lands_inside_the_window_group_it_names(cx: &mut TestAppContext) {
     let (view, cx, _core) = shelved(cx);
 
-    let entry = cx.debug_bounds("entry-0").unwrap().center();
+    let entry = cx.debug_bounds("name-0").unwrap().center();
     right_click_at(cx, entry);
     let offered = labels(&view, cx);
     let at = |label: &str| offered.iter().position(|offered| offered == label);

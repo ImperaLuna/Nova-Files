@@ -541,7 +541,7 @@ async fn a_menu_near_the_bottom_right_opens_up_and_left_of_the_pointer(cx: &mut 
     );
 
     cx.simulate_keystrokes("escape");
-    let first = cx.debug_bounds("entry-0").unwrap().center();
+    let first = cx.debug_bounds("name-0").unwrap().center();
     right_click_at(cx, first);
     cx.run_until_parked();
     let menu = cx.debug_bounds("menu").unwrap();
@@ -564,7 +564,7 @@ async fn while_a_menu_is_open_the_list_stays_and_a_click_only_closes_it(cx: &mut
         view.read_with(cx, |view, _| view.scroll().0.borrow().base_handle.offset())
     };
 
-    right_click(cx, "entry-1");
+    right_click(cx, "name-1");
     assert!(view.read_with(cx, |view, _| view.menu().is_some()));
     let row = cx.debug_bounds("entry-6").unwrap();
     let over = point(row.left() + px(60.0), row.center().y);
@@ -586,7 +586,7 @@ async fn while_a_menu_is_open_the_list_stays_and_a_click_only_closes_it(cx: &mut
         ["file-00"]
     );
 
-    right_click(cx, "entry-1");
+    right_click(cx, "name-1");
     let row = cx.debug_bounds("entry-3").unwrap();
     right_click_at(cx, point(row.left() + px(60.0), row.center().y));
     cx.run_until_parked();
@@ -595,6 +595,113 @@ async fn while_a_menu_is_open_the_list_stays_and_a_click_only_closes_it(cx: &mut
         view.read_with(cx, |view, _| view.selected_names()),
         ["file-02"]
     );
+}
+
+async fn full<'a>(
+    cx: &'a mut TestAppContext,
+    tree: &TempFolder,
+    home: &TempFolder,
+) -> (Entity<MainWindow>, &'a mut VisualTestContext) {
+    for index in 0..200 {
+        fs::write(tree.path().join(format!("file-{index:03}")), "").unwrap();
+    }
+    let (view, cx) = island_window(cx, tree.path(), home).await;
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("entry-201").is_none(), "the list fits");
+    (view, cx)
+}
+
+fn assert_folder_menu(
+    view: &Entity<MainWindow>,
+    cx: &mut VisualTestContext,
+    at: Point<Pixels>,
+    keeps: &[&str],
+) {
+    right_click_at(cx, at);
+    assert_eq!(offered(view, cx).0[0], "New folder", "at {at:?}");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.selected_names()),
+        keeps,
+        "the selection stays"
+    );
+    cx.simulate_keystrokes("escape");
+}
+
+fn assert_file_menu(
+    view: &Entity<MainWindow>,
+    cx: &mut VisualTestContext,
+    at: Point<Pixels>,
+    picks: &str,
+) {
+    right_click_at(cx, at);
+    assert_eq!(offered(view, cx).0[0], "Open", "at {at:?}");
+    assert_eq!(view.read_with(cx, |view, _| view.selected_names()), [picks]);
+    cx.simulate_keystrokes("escape");
+}
+
+#[gpui::test]
+async fn a_full_list_opens_the_folder_menu_beside_a_name(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = TempFolder::tree("menu-full-details");
+    let home = TempFolder::tree("menu-full-details-home");
+    let (view, cx) = full(cx, &tree, &home).await;
+    let beside = |cx: &mut VisualTestContext, name| {
+        let name = cx.debug_bounds(name).unwrap();
+        point(name.right() + px(20.0), name.center().y)
+    };
+
+    let at = cx.debug_bounds("modified-2").unwrap().center();
+    assert_folder_menu(&view, cx, at, &[]);
+    let at = beside(cx, "name-2");
+    assert_folder_menu(&view, cx, at, &[]);
+
+    let name = cx.debug_bounds("name-2").unwrap();
+    assert_file_menu(&view, cx, name.center(), "file-001");
+    let at = cx.debug_bounds("modified-2").unwrap().center();
+    assert_file_menu(&view, cx, at, "file-001");
+    let at = beside(cx, "name-3");
+    assert_folder_menu(&view, cx, at, &["file-001"]);
+    let icon = point(name.left() - px(20.0), name.center().y + name.size.height);
+    let row = cx.debug_bounds("entry-3").unwrap();
+    assert_file_menu(&view, cx, point(icon.x, row.center().y), "file-002");
+
+    cx.simulate_event(gpui::ScrollEvent {
+        position: row.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), -row.size.height * 5.0)),
+        ..gpui::ScrollEvent::default()
+    });
+    cx.run_until_parked();
+    let at = cx.debug_bounds("modified-9").unwrap().center();
+    assert_folder_menu(&view, cx, at, &["file-002"]);
+}
+
+#[gpui::test]
+async fn full_icons_open_the_folder_menu_around_an_icon_and_its_name(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = TempFolder::tree("menu-full-icons");
+    let home = TempFolder::tree("menu-full-icons-home");
+    let (view, cx) = full(cx, &tree, &home).await;
+    cx.simulate_keystrokes("ctrl-2");
+    cx.run_until_parked();
+    let (cell, icon, name) = (
+        cx.debug_bounds("entry-2").unwrap(),
+        cx.debug_bounds("icon-2").unwrap(),
+        cx.debug_bounds("name-2").unwrap(),
+    );
+    let beside_icon = point((cell.left() + icon.left()) / 2.0, icon.center().y);
+    let under_name = point(cell.center().x, cell.bottom() - px(4.0));
+
+    assert_folder_menu(&view, cx, beside_icon, &[]);
+    assert_folder_menu(&view, cx, under_name, &[]);
+    assert_file_menu(&view, cx, icon.center(), "file-001");
+    assert_file_menu(&view, cx, beside_icon, "file-001");
+    assert_file_menu(&view, cx, under_name, "file-001");
+
+    let next = cx.debug_bounds("name-3").unwrap().center();
+    assert_file_menu(&view, cx, next, "file-002");
+    assert_folder_menu(&view, cx, beside_icon, &["file-002"]);
+    let between = point(name.center().x, (icon.bottom() + name.top()) / 2.0);
+    assert_file_menu(&view, cx, between, "file-001");
 }
 
 #[gpui::test]

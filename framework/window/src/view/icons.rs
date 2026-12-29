@@ -8,7 +8,7 @@ use gpui::{
 use nova_files_api::{EntryId, Listing, ListingId};
 
 use super::full_name::full_name_on_hover;
-use super::row::{cursor_ring, detail, drags, entry_icon_sized, folder_aim};
+use super::row::{cursor_ring, detail, drags, entry_icon_sized, folder_aim, opens_file_menu};
 use super::sheet::rename_box;
 use crate::theme::{Colors, opacity, radius, size, text};
 use crate::window::{DraggedRow, MainWindow};
@@ -77,15 +77,24 @@ impl MainWindow {
                             .into_any_element()
                     }),
             );
+        let picture = opens_file_menu(div().flex_none(), at, cx)
+            .when(grid.names && grid.beside, |slot| slot.pr(size::NAME_GAP))
+            .when(grid.names && !grid.beside, |slot| {
+                slot.pb(size::ICON_NAME_GAP)
+            })
+            .child(picture);
         let label = grid.names.then(|| {
             if let Some(cell) = self.parts.name_cell(entry, cx) {
-                return div()
+                return opens_file_menu(div(), at, cx)
                     .when(!grid.beside, |slot| slot.flex_none().w_full())
                     .child(cell)
                     .into_any_element();
             }
             self.parts.name_field(entry, cx).map_or_else(
-                || self.cell_name((index, name), grid, cx).into_any_element(),
+                || {
+                    self.cell_name((index, at), name, grid, cx)
+                        .into_any_element()
+                },
                 |field| {
                     rename_box(field, &colors)
                         .when(!grid.beside, |field| field.flex_none().w_full().ml_0())
@@ -98,6 +107,9 @@ impl MainWindow {
             .when_some(folder_at, |cell, at| self.folder_target(cell, at, cx))
             .when(self.selects(at), |cell| {
                 cell.bg(colors.selected).text_color(colors.text)
+            })
+            .when(self.selects(at) || !grid.names, |cell| {
+                opens_file_menu(cell, at, cx)
             })
             .child(
                 item(index, at, grid, row, cx)
@@ -117,10 +129,17 @@ impl MainWindow {
             .into_any_element()
     }
 
-    fn cell_name(&self, (index, name): (usize, String), grid: Grid, cx: &Context<Self>) -> Div {
-        let handle = div()
+    fn cell_name(
+        &self,
+        (index, at): (usize, (ListingId, EntryId)),
+        name: String,
+        grid: Grid,
+        cx: &Context<Self>,
+    ) -> Div {
+        let handle = opens_file_menu(div(), at, cx)
             .debug_selector(move || format!("name-{index}"))
             .min_w_0()
+            .max_w_full()
             .text_size(text::BODY);
         if grid.beside {
             let size_text = self
@@ -130,14 +149,14 @@ impl MainWindow {
             return div()
                 .flex()
                 .flex_col()
+                .items_start()
                 .flex_1()
                 .min_w_0()
                 .child(handle.truncate().child(cut_name(index, name)))
                 .child(detail(size_text, &Colors::of(cx)));
         }
-        div().w_full().child(
+        div().flex().justify_center().w_full().child(
             handle
-                .w_full()
                 .px(size::ICON_NAME_OVERRUN)
                 .text_center()
                 .line_height(size::ICON_NAME_LINE)
@@ -164,10 +183,7 @@ fn item(
         .flex()
         .w_full()
         .items_center()
-        .when(grid.beside, |item| item.gap(size::NAME_GAP))
-        .when(!grid.beside, |item| {
-            item.flex_col().justify_start().gap(size::ICON_NAME_GAP)
-        })
+        .when(!grid.beside, |item| item.flex_col().justify_start())
 }
 
 fn cell(
@@ -183,13 +199,6 @@ fn cell(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.entry_pressed(at, event.modifiers, cx);
-            }),
-        )
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                this.entry_right_clicked(at, event.position, cx);
             }),
         )
         .debug_selector(move || format!("entry-{index}"))

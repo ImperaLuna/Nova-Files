@@ -4,9 +4,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, Div, HighlightStyle, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, ObjectFit, ParentElement as _, Pixels, RenderImage, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, StyledImage as _, StyledText, div, img,
+    AnyElement, App, Context, Div, HighlightStyle, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ObjectFit, ParentElement as _, Pixels, RenderImage, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, StyledText, div, img,
     prelude::FluentBuilder as _, relative,
 };
 use nova_files_api::{Entry, EntryId, EntryKind, IconKind, Listing, ListingId};
@@ -155,6 +155,20 @@ pub fn drags(
                 })
                 .external_drag_payload(|row: &DraggedRow, _, _| row.drag().outward())
         })
+}
+
+pub fn opens_file_menu<E: InteractiveElement>(
+    handle: E,
+    at: (ListingId, EntryId),
+    cx: &Context<MainWindow>,
+) -> E {
+    handle.on_mouse_down(
+        MouseButton::Right,
+        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            this.entry_right_clicked(at, event.position, cx);
+        }),
+    )
 }
 
 impl MainWindow {
