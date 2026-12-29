@@ -4030,6 +4030,8 @@ dependencies = [
  "nova-files-settings-api",
  "nova-files-settings-core",
  "nova-files-test-folder",
+ "rustix",
+ "serde_json",
  "toml_edit 0.25.18+spec-1.1.0",
 ]
 

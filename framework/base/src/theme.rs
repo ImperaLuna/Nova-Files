@@ -1,12 +1,13 @@
 //! The theme's colors, as the core resolves them and every window draws
 //! with them.
 //!
-//! The core picks dark or light (the appearance setting, or the desktop's
-//! preference on `System`), takes each color from the theme file, then the
+//! The core picks dark or light (the appearance setting, or on `System` a
+//! running Nova's theme, then the desktop's preference), takes each color
+//! from the theme file, then Nova's theme if it is that mode, else the
 //! desktop's accent for [`PaletteKey::Primary`], then Carbonfox, and sends
-//! the result to each client that asks, and again each time it changes. The desktop's preference
-//! and accent reach the core as [`DesktopLook`]. These are the base colors
-//! only, under the names Nova's theme file uses; the UI works out the
+//! the result to each client, again each time it changes. The desktop's
+//! preference and accent reach the core as [`DesktopLook`]. These are the
+//! base colors only, named as in Nova's theme file; the UI works out the
 //! shades it draws with from them.
 
 mod carbonfox;

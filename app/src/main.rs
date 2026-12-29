@@ -104,7 +104,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
         return Ok(());
     }
-    let core = nova_files::spawn()?;
+    let core = nova_files::spawn_following_nova()?;
     core.connector
         .offer(DriveOffer(Arc::new(nova_files_dbus::Udisks::new(
             Bus::System,

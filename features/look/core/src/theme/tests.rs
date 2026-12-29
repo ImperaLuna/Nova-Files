@@ -7,7 +7,7 @@ use std::fs;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use nova_files_api::{Color, DesktopLook, Envelope, Palette};
+use nova_files_api::{Color, DesktopLook, Envelope, Palette, PaletteKey};
 use nova_files_settings_api::{SettingChange, Settings};
 use nova_files_settings_core::Store as SettingsStore;
 use nova_files_test_folder::TestFolder;
@@ -210,4 +210,36 @@ fn an_unreadable_or_oversized_file_reads_as_carbonfox() {
     fs::remove_file(&path).unwrap();
     fs::create_dir(&path).unwrap();
     assert_eq!(read(&path), ThemeFile::default());
+}
+
+#[test]
+fn nova_s_colors_sit_between_the_file_and_the_desktop_s_accent() {
+    let accent = Color(0x3584E4);
+    let desktop = DesktopLook {
+        mode: Some(Mode::Light),
+        accent: Some(accent),
+    };
+    let mut nova = NovaTheme {
+        mode: Mode::Dark,
+        colors: file::Overrides::default(),
+    };
+    nova.colors.colors.insert(PaletteKey::Bg, Color(0x000001));
+    nova.colors.colors.insert(PaletteKey::Fg, Color(0x000002));
+    let mut file = ThemeFile::default();
+    file.dark.colors.insert(PaletteKey::Fg, Color(0x000003));
+
+    let system = resolve(&file, Some(&nova), Appearance::System, desktop);
+    let expected = Palette {
+        bg: Color(0x000001),
+        fg: Color(0x000003),
+        ..Palette::carbonfox(Mode::Dark)
+    };
+    assert_eq!((system.mode, system.palette), (Mode::Dark, expected));
+
+    let light = resolve(&file, Some(&nova), Appearance::Light, desktop);
+    let expected = Palette {
+        primary: accent,
+        ..Palette::carbonfox(Mode::Light)
+    };
+    assert_eq!((light.mode, light.palette), (Mode::Light, expected));
 }

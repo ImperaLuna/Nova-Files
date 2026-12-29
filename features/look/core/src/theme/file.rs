@@ -63,13 +63,25 @@ pub fn read(text: &str) -> (ThemeFile, Vec<String>) {
 }
 
 fn read_table(table_name: &str, item: &Item, problems: &mut Vec<String>) -> Overrides {
-    let mut overrides = Overrides::default();
     let Some(table) = item.as_table_like() else {
         problems.push(format!("`{table_name}` is a table"));
-        return overrides;
+        return Overrides::default();
     };
-    for (key, value) in table.iter() {
-        let color = value.as_str().and_then(Color::parse);
+    read_colors(
+        table_name,
+        table.iter().map(|(key, value)| (key, value.as_str())),
+        problems,
+    )
+}
+
+pub fn read_colors<'a>(
+    table_name: &str,
+    entries: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+    problems: &mut Vec<String>,
+) -> Overrides {
+    let mut overrides = Overrides::default();
+    for (key, text) in entries {
+        let color = text.and_then(Color::parse);
         if let Some(palette_key) = PaletteKey::from_name(key) {
             match color {
                 Some(color) => {

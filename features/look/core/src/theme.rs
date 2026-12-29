@@ -1,10 +1,12 @@
 mod file;
+mod nova;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
 use file::ThemeFile;
+use nova::{NovaLink, NovaTheme};
 use nova_files_api::{
     ClientGone, ClientId, DesktopLook, Envelope, EventSink, Mode, Palette, Theme,
 };
@@ -19,11 +21,13 @@ const MAX_BYTES: usize = 64 * 1024;
 pub struct Store {
     shared: Arc<Mutex<Shared>>,
     _watch: Option<ConfigWatch>,
+    _nova: Option<NovaLink>,
 }
 
 struct Shared {
     theme: Arc<Theme>,
     file: ThemeFile,
+    nova: Option<NovaTheme>,
     appearance: Appearance,
     desktop: DesktopLook,
     listeners: BTreeMap<ClientId, Arc<dyn EventSink>>,
@@ -38,10 +42,12 @@ impl Store {
         let shared = Arc::new(Mutex::new(Shared {
             theme: Arc::new(resolve(
                 &ThemeFile::default(),
+                None,
                 Appearance::default(),
                 DesktopLook::default(),
             )),
             file: ThemeFile::default(),
+            nova: None,
             appearance: Appearance::default(),
             desktop: DesktopLook::default(),
             listeners: BTreeMap::new(),
@@ -63,6 +69,25 @@ impl Store {
         Self {
             shared,
             _watch: watch,
+            _nova: None,
+        }
+    }
+
+    #[must_use]
+    pub fn following_nova(self, runtime: &Path) -> Self {
+        let weak = Arc::downgrade(&self.shared);
+        let link = NovaLink::start(runtime, nova::Waits::default(), move |theme| {
+            if let Some(shared) = weak.upgrade() {
+                let mut shared = lock(&shared);
+                shared.nova = theme;
+                shared.update();
+            }
+        });
+        Self {
+            _nova: link
+                .map_err(|error| log::warn!("can't follow Nova's theme: {error}"))
+                .ok(),
+            ..self
         }
     }
 
@@ -93,7 +118,12 @@ impl Store {
 
 impl Shared {
     fn update(&mut self) {
-        let theme = resolve(&self.file, self.appearance, self.desktop);
+        let theme = resolve(
+            &self.file,
+            self.nova.as_ref(),
+            self.appearance,
+            self.desktop,
+        );
         if theme == *self.theme {
             return;
         }
@@ -122,14 +152,24 @@ impl EventSink for Follower {
     }
 }
 
-fn resolve(file: &ThemeFile, appearance: Appearance, desktop: DesktopLook) -> Theme {
+fn resolve(
+    file: &ThemeFile,
+    nova: Option<&NovaTheme>,
+    appearance: Appearance,
+    desktop: DesktopLook,
+) -> Theme {
     let mode = match appearance {
         Appearance::Light => Mode::Light,
         Appearance::Dark => Mode::Dark,
-        Appearance::System => desktop.mode.unwrap_or(Mode::Dark),
+        Appearance::System => nova
+            .map(|nova| nova.mode)
+            .or(desktop.mode)
+            .unwrap_or(Mode::Dark),
     };
     let mut palette = Palette::carbonfox(mode);
-    if let Some(accent) = desktop.accent {
+    if let Some(nova) = nova.filter(|nova| nova.mode == mode) {
+        palette = nova.colors.over(palette);
+    } else if let Some(accent) = desktop.accent {
         palette.primary = accent;
     }
     Theme {
