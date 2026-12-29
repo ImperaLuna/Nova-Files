@@ -119,7 +119,7 @@ fn extract_zip(
         };
         if kind == Kind::Folder {
             into.folder(&parts, stamp)?;
-            told.done(0)?;
+            told.item()?;
             continue;
         }
         let opened = match (locked, password) {
@@ -138,18 +138,18 @@ fn extract_zip(
                 Stopped::Read
             }
         };
-        let bytes = if kind == Kind::Link {
+        if kind == Kind::Link {
             let mut target = Vec::new();
             (&mut entry)
                 .take(MAX_LINK)
                 .read_to_end(&mut target)
                 .map_err(unreadable)?;
             into.link(&parts, &target)?;
-            0
         } else {
-            into.file(&parts, stamp, &mut entry)?.map_err(unreadable)?
-        };
-        told.done(bytes)?;
+            into.file(&parts, stamp, &mut told.reading(&mut entry))?
+                .map_err(unreadable)?;
+        }
+        told.item()?;
     }
     into.finish()?;
     Ok(())
@@ -180,26 +180,19 @@ fn extract_tar(
                 .map_or(0, |seconds| i64::try_from(seconds).unwrap_or(i64::MAX)),
         };
         let link = entry.link_name_bytes().unwrap_or_default().into_owned();
-        let bytes = match kind {
-            Kind::Folder => {
-                into.folder(&parts, stamp)?;
-                0
-            }
-            Kind::Link => {
-                into.link(&parts, &link)?;
-                0
-            }
+        match kind {
+            Kind::Folder => into.folder(&parts, stamp)?,
+            Kind::Link => into.link(&parts, &link)?,
             Kind::File if entry_type.is_hard_link() => {
                 if let Some(target) = self::parts(&link) {
                     into.hard_link(&parts, &target)?;
                 }
-                0
             }
             Kind::File => into
-                .file(&parts, stamp, &mut entry)?
+                .file(&parts, stamp, &mut told.reading(&mut entry))?
                 .map_err(|_| Stopped::Read)?,
-        };
-        told.done(bytes)?;
+        }
+        told.item()?;
     }
     into.finish()?;
     Ok(())

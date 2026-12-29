@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead as _, BufReader, Write};
 use std::os::unix::ffi::OsStrExt as _;
@@ -8,14 +8,15 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use jiff::civil::DateTime;
 use jiff::tz::Offset;
 
+use crate::compress::file_bytes;
 use crate::ending::Ending;
 use crate::list::{FILE_MODE, FOLDER_MODE};
-use crate::progress::{Told, Unheard};
+use crate::progress::{Share, Told, Unheard};
 use crate::wire::{self, Clock, Entry, Kind};
 
 const LOCALE: &str = "LC_ALL";
 const UTF8: &str = "C.UTF-8";
-const SWITCHES: [&str; 7] = ["-snl", "-spd", "-bb1", "-bso1", "-bse1", "-bsp0", "-y"];
+const SWITCHES: [&str; 7] = ["-snl", "-spd", "-bb1", "-bso1", "-bse1", "-bsp1", "-y"];
 const LISTING: [&str; 7] = ["l", "-slt", "-ba", "-spd", "-bso1", "-bse1", "-bsp0"];
 const PATH: &[u8] = b"Path = ";
 const SIZE: &[u8] = b"Size = ";
@@ -25,6 +26,8 @@ const ENCRYPTED: &[u8] = b"Encrypted = +";
 const UNPACKED: &[u8] = b"- ";
 const PACKED: &[u8] = b"+ ";
 const PART: u8 = b'/';
+const BACKSPACE: u8 = 0x08;
+const PERCENT: u8 = b'%';
 const TIME: &str = "%Y-%m-%d %H:%M:%S";
 const TIME_LEN: usize = 19;
 const PERMISSIONS: [(u32, u32); 9] = [
@@ -127,9 +130,11 @@ fn extract(
     out: &mut impl Write,
 ) -> Ending {
     let (archive, password) = (seven.archive, seven.password);
-    let mut sizes = HashMap::new();
+    let mut total = 0_u64;
     let listed = listing(program, archive, password, |entry| {
-        sizes.insert(entry.path.clone(), entry.size);
+        if entry.kind().0 == Kind::File && wanted(picked, &entry.path) {
+            total = total.saturating_add(entry.size);
+        }
         Ok(())
     });
     if listed != Ending::Done {
@@ -140,11 +145,24 @@ fn extract(
     args.extend(SWITCHES.iter().map(OsStr::new));
     args.push("--".as_ref());
     args.extend(picked.iter().map(OsString::as_os_str));
-    let mut told = Told::new(out);
-    follow(program, &args, password, false, |path| {
-        let path = path.strip_suffix(b"/").unwrap_or(path);
-        told.done(sizes.get(path).copied().unwrap_or_default())
-    })
+    let mut share = Share::of(total, Told::new(out));
+    let ending = follow(program, &args, password, false, |shown| match shown {
+        Shown::Percent(percent) => share.percent(percent),
+        Shown::Name(_) => share.item(),
+    });
+    finished(ending, &mut share)
+}
+
+fn wanted(picked: &[OsString], path: &[u8]) -> bool {
+    let path = Path::new(OsStr::from_bytes(path));
+    picked.is_empty() || picked.iter().any(|picked| path.starts_with(picked))
+}
+
+fn finished(ending: Ending, share: &mut Share<'_, impl Write>) -> Ending {
+    if ending == Ending::Done && share.whole().is_err() {
+        return Ending::Usage;
+    }
+    ending
 }
 
 pub fn compress(
@@ -162,32 +180,21 @@ pub fn compress(
     args.extend(SWITCHES.iter().map(OsStr::new));
     args.extend([archive.as_os_str(), "--".as_ref()]);
     args.extend(sources.iter().map(|source| source.as_os_str()));
-    let mut told = Told::new(out);
+    let mut share = Share::of(file_bytes(sources), Told::new(out));
     let mut folders = HashSet::new();
-    follow(program, &args, password, true, |name| {
+    let ending = follow(program, &args, password, true, |shown| {
+        let name = match shown {
+            Shown::Percent(percent) => return share.percent(percent),
+            Shown::Name(name) => name,
+        };
         for (at, _) in name.iter().enumerate().filter(|&(_, &byte)| byte == PART) {
             if folders.insert(name[..at].to_vec()) {
-                told.done(0)?;
+                share.item()?;
             }
         }
-        told.done(packed_size(sources, name))
-    })
-}
-
-fn packed_size(sources: &[&Path], name: &[u8]) -> u64 {
-    let (top, rest) = name
-        .iter()
-        .position(|&byte| byte == PART)
-        .map_or((name, None), |at| {
-            (&name[..at], name.get(at + 1..).map(OsStr::from_bytes))
-        });
-    sources
-        .iter()
-        .find(|source| source.file_name().map(OsStr::as_bytes) == Some(top))
-        .map(|source| rest.map_or_else(|| source.to_path_buf(), |rest| source.join(rest)))
-        .and_then(|path| path.symlink_metadata().ok())
-        .filter(std::fs::Metadata::is_file)
-        .map_or(0, |metadata| metadata.len())
+        share.item()
+    });
+    finished(ending, &mut share)
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -287,28 +294,67 @@ fn follow(
     args: &[&OsStr],
     password: Option<&[u8]>,
     writing: bool,
-    mut each: impl FnMut(&[u8]) -> Result<(), Unheard>,
+    mut each: impl FnMut(Shown<'_>) -> Result<(), Unheard>,
 ) -> Ending {
     let done = if writing { PACKED } else { UNPACKED };
     let Ok((mut child, output)) = start(program, args, password) else {
         return Ending::Usage;
     };
     let mut heard = Heard::default();
-    for line in BufReader::new(output).split(b'\n') {
-        let Ok(line) = line else {
-            break;
-        };
-        if let Some(name) = line.strip_prefix(done)
-            && each(name).is_err()
-        {
-            child.kill().ok();
-            child.wait().ok();
-            return Ending::Usage;
+    let shown = screen(BufReader::new(output), |text| match text {
+        Text::Percent(percent) => each(Shown::Percent(percent)),
+        Text::Line(line) => {
+            heard.hear(line);
+            line.strip_prefix(done)
+                .map_or(Ok(()), |name| each(Shown::Name(name)))
         }
-        heard.hear(&line);
+    });
+    if shown.is_err() {
+        child.kill().ok();
+        child.wait().ok();
+        return Ending::Usage;
     }
     let code = child.wait().ok().and_then(|status| status.code());
     heard.ending(code, password.is_some(), writing)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Shown<'a> {
+    Percent(u64),
+    Name(&'a [u8]),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Text<'a> {
+    Percent(u64),
+    Line(&'a [u8]),
+}
+
+fn screen(
+    output: impl io::BufRead,
+    mut each: impl FnMut(Text<'_>) -> Result<(), Unheard>,
+) -> Result<(), Unheard> {
+    let mut line = Vec::new();
+    for byte in output.bytes() {
+        let Ok(byte) = byte else {
+            break;
+        };
+        match byte {
+            b'\n' | BACKSPACE => {
+                each(Text::Line(&line))?;
+                line.clear();
+                continue;
+            }
+            PERCENT => {
+                if let Some(percent) = decimal(line.trim_ascii_start()) {
+                    each(Text::Percent(percent))?;
+                }
+            }
+            _ => {}
+        }
+        line.push(byte);
+    }
+    each(Text::Line(&line))
 }
 
 fn start(
@@ -359,10 +405,6 @@ fn mode(letters: &[u8]) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use nova_files_test_folder::TestFolder;
-
     use super::*;
 
     fn found(attributes: &[u8]) -> Found {
@@ -456,19 +498,52 @@ mod tests {
         assert_eq!(quiet.ending(Some(2), false, false), Ending::Broken);
         assert_eq!(quiet.ending(None, false, true), Ending::NotWritten);
     }
+    #[test]
+    fn names_and_percentages_are_told_apart_on_one_stream() {
+        let output =
+            b"Add new data\n\n  0%\x08\x08\x08\x08    \x08\x08\x08\x08+ a/50% off.txt\n  7%\
+            \x08\x08\x08\x08    \x08\x08\x08\x08 66% 4\x08\x08+ b\nEnter password";
+        let (mut percents, mut lines) = (Vec::new(), Vec::new());
+        screen(&output[..], |text| {
+            match text {
+                Text::Percent(percent) => percents.push(percent),
+                Text::Line(line) if line.trim_ascii().is_empty() => {}
+                Text::Line(line) => lines.push(String::from_utf8(line.to_vec()).unwrap()),
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(percents, [0, 7, 66]);
+        assert_eq!(
+            lines,
+            [
+                "Add new data",
+                "  0%",
+                "+ a/50% off.txt",
+                "  7%",
+                " 66% 4",
+                "+ b",
+                "Enter password"
+            ]
+        );
+    }
 
     #[test]
-    fn finds_a_packed_files_size_among_the_sources() {
-        let folder = TestFolder::new("seven-size");
-        let root = folder.path();
-        std::fs::create_dir_all(root.join("docs/in")).unwrap();
-        std::fs::write(root.join("docs/in/a.txt"), b"abc").unwrap();
-        std::fs::write(root.join("one.txt"), b"12345").unwrap();
-        let sources = [root.join("docs"), root.join("one.txt")];
-        let sources: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
-        assert_eq!(packed_size(&sources, b"docs/in/a.txt"), 3);
-        assert_eq!(packed_size(&sources, b"one.txt"), 5);
-        assert_eq!(packed_size(&sources, b"docs/in"), 0);
-        assert_eq!(packed_size(&sources, b"other/a.txt"), 0);
+    fn a_percentage_is_told_before_anything_follows_it() {
+        let mut told = Vec::new();
+        screen(&b" 12%"[..], |text| {
+            told.push(matches!(text, Text::Percent(12)));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(told, [true, false]);
+    }
+
+    #[test]
+    fn picked_entries_are_wanted_with_all_inside_them() {
+        let picked = [OsString::from("docs/in")];
+        assert!(wanted(&picked, b"docs/in/a.txt"));
+        assert!(!wanted(&picked, b"docs/inner"));
+        assert!(wanted(&[], b"docs/inner"));
     }
 }

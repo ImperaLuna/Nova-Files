@@ -38,7 +38,7 @@ fn go(entries: &mut u64) -> impl FnMut(Extracting) -> Flow + '_ {
         match extracting {
             Extracting::Entry(_) => *entries += 1,
             Extracting::Waiting => waits += 1,
-            Extracting::Held => {}
+            Extracting::Bytes(_) | Extracting::Held => {}
         }
         if waits < MOST_WAITS {
             Flow::Go

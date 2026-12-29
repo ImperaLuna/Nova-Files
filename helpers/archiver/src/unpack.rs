@@ -88,9 +88,9 @@ impl Unpacking {
         parts: &[&[u8]],
         stamp: Stamp,
         contents: &mut impl Read,
-    ) -> Result<io::Result<u64>, WriteError> {
+    ) -> Result<io::Result<()>, WriteError> {
         let Some((name, inside)) = parts.split_last() else {
-            return Ok(Ok(0));
+            return Ok(Ok(()));
         };
         let parent = self.open(inside, true)?;
         let made = replacing(&parent, name, || {
@@ -98,17 +98,17 @@ impl Unpacking {
         });
         let mut file = match made {
             Ok(fd) => File::from(fd),
-            Err(Errno::ISDIR) => return Ok(Ok(0)),
+            Err(Errno::ISDIR) => return Ok(Ok(())),
             Err(errno) => return Err(errno.into()),
         };
-        let written = match copy(contents, &mut file) {
-            Copied::Done(written) => written,
+        match copy(contents, &mut file) {
+            Copied::Done => {}
             Copied::Read(error) => return Ok(Err(error)),
             Copied::Write(error) => return Err(error.into()),
-        };
+        }
         fs::fchmod(&file, Mode::from_raw_mode(stamp.mode & self.keep))?;
         fs::futimens(&file, &times(stamp.modified))?;
-        Ok(Ok(written))
+        Ok(Ok(()))
     }
 
     pub fn link(&self, parts: &[&[u8]], target: &[u8]) -> Result<(), WriteError> {
@@ -198,7 +198,7 @@ fn replacing<T>(
 }
 
 enum Copied {
-    Done(u64),
+    Done,
     Read(io::Error),
     Write(io::Error),
 }
@@ -206,17 +206,15 @@ enum Copied {
 fn copy(from: &mut impl Read, to: &mut File) -> Copied {
     use std::io::Write as _;
     let mut buffer = vec![0; BUFFER_SIZE];
-    let mut written = 0;
     loop {
         let read = match from.read(&mut buffer) {
-            Ok(0) => return Copied::Done(written),
+            Ok(0) => return Copied::Done,
             Ok(read) => read,
             Err(error) => return Copied::Read(error),
         };
         if let Err(error) = to.write_all(&buffer[..read]) {
             return Copied::Write(error);
         }
-        written += read as u64;
     }
 }
 
