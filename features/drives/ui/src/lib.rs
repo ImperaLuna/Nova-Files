@@ -200,6 +200,7 @@ fn rows(part: &DrivesPart, scene: &Scene, _: &App) -> Vec<SidebarRow> {
         .location
         .as_ref()
         .and_then(Location::folder)
+        .filter(|folder| part.host.rules.root_of(folder).is_none())
         .and_then(|folder| here(&shown, folder, &part.host.home));
     shown
         .into_iter()

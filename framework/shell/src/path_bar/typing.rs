@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{AppContext as _, Context, Entity, Focusable as _, Subscription, Window};
+use gpui::{AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription, Window};
 use nova_files_api::ListingId;
 
 use super::crumbs::under_home;
@@ -14,6 +14,7 @@ pub(super) struct PathField {
     from: PathBuf,
     shown: String,
     going: Option<ListingId>,
+    held: bool,
     _events: Subscription,
     _blur: Subscription,
 }
@@ -32,7 +33,10 @@ impl PathBar {
     }
 
     pub fn start_typing(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = shown_path(folder, &self.host.home);
+        let shown = self.host.rules.root_of(folder).map_or_else(
+            || shown_path(folder, &self.host.home),
+            |root| root.address_of(folder),
+        );
         self.menu = None;
         let field = cx.new(TextField::new);
         field.update(cx, |field, cx| {
@@ -41,12 +45,12 @@ impl PathBar {
         });
         let events = cx.subscribe(&field, |this, _, event, cx| match event {
             TextFieldEvent::Submitted => this.submit_typed(cx),
-            TextFieldEvent::Cancelled => this.stop_typing(true, cx),
+            TextFieldEvent::Cancelled => this.give_up(cx),
             TextFieldEvent::Changed => {}
         });
         let focus = field.read(cx).focus_handle(cx);
         let blur = cx.on_blur(&focus, window, |this, _, cx| {
-            this.stop_typing(false, cx);
+            this.leave_field(false, cx);
         });
         window.focus(&focus, cx);
         self.field = Some(PathField {
@@ -54,10 +58,43 @@ impl PathBar {
             from: folder.to_path_buf(),
             shown,
             going: None,
+            held: false,
             _events: events,
             _blur: blur,
         });
         cx.notify();
+    }
+
+    fn give_up(&mut self, cx: &mut Context<Self>) {
+        if self.is_held() {
+            cx.emit(PathBarEvent::GaveUp);
+        }
+        self.stop_typing(true, cx);
+    }
+
+    pub(super) fn leave_field(&mut self, focus_back: bool, cx: &mut Context<Self>) {
+        if !self.is_held() {
+            self.stop_typing(focus_back, cx);
+        }
+    }
+
+    fn is_held(&self) -> bool {
+        self.field.as_ref().is_some_and(|typing| typing.held)
+    }
+
+    pub fn address_taken(&mut self, taken: bool, cx: &mut Context<Self>) {
+        if let Some(typing) = &mut self.field {
+            typing.held = taken;
+            if !taken {
+                select_all(&typing.field, cx);
+            }
+        }
+    }
+
+    pub fn type_again(&mut self, cx: &mut Context<Self>) -> Option<FocusHandle> {
+        self.address_taken(false, cx);
+        let field = self.field()?;
+        Some(field.read(cx).focus_handle(cx))
     }
 
     pub fn stop_typing(&mut self, focus_back: bool, cx: &mut Context<Self>) {
@@ -72,6 +109,10 @@ impl PathBar {
             return;
         };
         let text = typing.field.read(cx).text().to_owned();
+        if text != typing.shown && typed::is_address(&text) {
+            cx.emit(PathBarEvent::Addressed(text));
+            return;
+        }
         let target = if text == typing.shown {
             None
         } else {
@@ -103,7 +144,7 @@ impl PathBar {
         let ends = self
             .field
             .as_ref()
-            .is_some_and(|typing| typing.going.is_some() || !same_folder);
+            .is_some_and(|typing| typing.going.is_some() || typing.held || !same_folder);
         if ends {
             self.field = None;
             cx.notify();

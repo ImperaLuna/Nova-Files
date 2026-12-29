@@ -58,17 +58,17 @@ pub use navigator::{FolderPick, NavAsk, NavEvent, Navigator, OnPicked, PopUp};
 pub use opening::Opening;
 pub use over::{LaidOver, OverAsk, OverLeft, OverWant};
 pub use part::{
-    Applies, Asking, Asks, BarRank, Busy, Card, CardRank, Cell, ChipRank, Click, ClickAnswer,
-    Clicks, Closing, Column, Columns, Dims, DropAim, DropOver, DropSlot, DropTake, EmptyNote,
-    Focus, FolderLayout, FolderPicks, HeadButton, Items, KeyDown, Listed, NameCell, NameField,
-    Opens, Part, Refused, Rescaled, Resized, RowIcon, RowMark, RowMenu, Rows, RowsDrawn,
+    Addressed, Applies, Asking, Asks, BarRank, Busy, Card, CardRank, Cell, ChipRank, Click,
+    ClickAnswer, Clicks, Closing, Column, Columns, Dims, DropAim, DropOver, DropSlot, DropTake,
+    EmptyNote, Focus, FolderLayout, FolderPicks, HeadButton, Items, KeyDown, Listed, NameCell,
+    NameField, Opens, Part, Refused, Rescaled, Resized, RowIcon, RowMark, RowMenu, Rows, RowsDrawn,
     Selectable, Several, Slots, Stage, Staged, Staging, Started, ThumbnailSide, Typed, Used, Watch,
     Wheel,
 };
 pub use parts::{Parts, ShownColumn, Turn, WindowParts};
 pub use per_tab::{PerTab, TabId};
 pub use published::{KnownFolder, KnownFolders, Published, Resizable, ThumbnailsShown, Widths};
-pub use rules::{Allow, FolderName, FolderRules, RulesBook, Views};
+pub use rules::{Allow, FolderName, FolderRoot, FolderRules, RulesBook, Views};
 pub use scene::{Scene, Showing};
 pub use text::{TextField, TextFieldEvent};
 pub use windows::{Asked, CloseWhen, Opener, WindowAsk, WindowLook, open_window};

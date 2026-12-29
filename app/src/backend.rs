@@ -145,6 +145,7 @@ fn start(idle_exit: Duration, parts: Parts) -> io::Result<RunningCore> {
             let state_home = home.as_ref().map(|home| home.state.as_path());
             let recent = nova_files_start_core::Store::open(state_home);
             let folder_views = nova_files_folders_core::Store::open(state_home);
+            let network = nova_files_network_core::Store::open(state_home);
             let mime_types = Arc::default();
             let file_icons = Arc::new(nova_files_look_core::FileIcons::from_env(
                 Arc::new(nova_files_open_core::LazyMimes(Arc::clone(&mime_types))),
@@ -169,6 +170,7 @@ fn start(idle_exit: Duration, parts: Parts) -> io::Result<RunningCore> {
                     nova_files_properties_core::FolderMeasure,
                 ))),
                 drives: nova_files_drives_core::Store::default(),
+                network,
                 recent,
                 folder_views,
                 inside,

@@ -98,9 +98,13 @@ impl MainWindow {
 
     fn crumbs(&self, cx: &gpui::App) -> Vec<Crumb> {
         if let Some(folder) = self.folder() {
-            return self.named_here().map_or_else(
-                || path_bar::crumbs(folder, &self.home, self.known_folders()),
-                |named| path_bar::named(folder, named),
+            if let Some(named) = self.named_here() {
+                return path_bar::named(folder, named);
+            }
+            let known = self.known_folders();
+            return self.host().rules.root_of(folder).map_or_else(
+                || path_bar::crumbs(folder, &self.home, known),
+                |root| path_bar::rooted(folder, root, known),
             );
         }
         match self.location() {

@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 pub use crate::paths::HOME;
 const SEPARATOR: char = '/';
+const AFTER_SCHEME: &str = "://";
 const DOT_FOLDERS: [&str; 2] = [".", ".."];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +15,13 @@ pub enum Typed {
 
 pub fn starts_path(text: &str) -> bool {
     text.starts_with(HOME) || text.starts_with(SEPARATOR)
+}
+
+pub fn is_address(text: &str) -> bool {
+    let scheme = text.trim().split_once(AFTER_SCHEME);
+    scheme.is_some_and(|(scheme, _)| {
+        !scheme.is_empty() && scheme.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    })
 }
 
 pub fn read(text: &str, home: &Path, folder: &Path) -> Typed {

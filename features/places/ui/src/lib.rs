@@ -140,7 +140,7 @@ impl PlacesPart {
             Some(_) => None,
             None => Some(RowItem::new(
                 Icon::Plus,
-                format!("Pin {} to Places", folder_name(folder)),
+                format!("Pin {} to Places", self.name_of(folder)),
                 move |_| {
                     change(BookmarkChange::Add {
                         path: path.clone(),
@@ -150,6 +150,12 @@ impl PlacesPart {
                 },
             )),
         }
+    }
+
+    fn name_of(&self, folder: &Path) -> SharedString {
+        let root = self.host.rules.root_of(folder);
+        root.filter(|root| root.at == folder)
+            .map_or_else(|| folder_name(folder), |root| root.label)
     }
 
     fn pin_position(&self, place: &Shown) -> Option<usize> {

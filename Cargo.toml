@@ -50,6 +50,9 @@ nova-files-look-api = { path = "features/look/api" }
 nova-files-look-core = { path = "features/look/core" }
 nova-files-look-ui = { path = "features/look/ui" }
 nova-files-messages = { path = "framework/messages" }
+nova-files-network-api = { path = "features/network/api" }
+nova-files-network-core = { path = "features/network/core" }
+nova-files-network-ui = { path = "features/network/ui" }
 nova-files-open-api = { path = "features/open/api" }
 nova-files-open-core = { path = "features/open/core" }
 nova-files-open-ui = { path = "features/open/ui" }

@@ -41,6 +41,9 @@
 # - nova-files-look-core
 # - nova-files-look-ui
 # - nova-files-messages
+# - nova-files-network-api
+# - nova-files-network-core
+# - nova-files-network-ui
 # - nova-files-open-api
 # - nova-files-open-core
 # - nova-files-open-ui
@@ -129,6 +132,9 @@ nova-files-look-api.workspace = true
 nova-files-look-core.workspace = true
 nova-files-look-ui.workspace = true
 nova-files-messages.workspace = true
+nova-files-network-api.workspace = true
+nova-files-network-core.workspace = true
+nova-files-network-ui.workspace = true
 nova-files-open-api.workspace = true
 nova-files-open-core.workspace = true
 nova-files-open-ui.workspace = true

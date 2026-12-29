@@ -17,6 +17,7 @@ use std::time::Duration;
 use nova_files_api::{Connector, WindowRequest};
 use nova_files_dbus::{Bus, Service, Started};
 use nova_files_drives_api::DriveOffer;
+use nova_files_network_api::NetworkOffer;
 use nova_files_window::{Ended, Opening, RecoverGpu, Request, RequestSender, Requests};
 
 use crate::mode::Mode;
@@ -108,6 +109,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     core.connector
         .offer(DriveOffer(Arc::new(nova_files_dbus::Udisks::new(
             Bus::System,
+        ))))?;
+    core.connector
+        .offer(NetworkOffer(Arc::new(nova_files_dbus::Gvfs::new(
+            Bus::Session,
         ))))?;
     let (requests, received) = nova_files_window::channel();
 

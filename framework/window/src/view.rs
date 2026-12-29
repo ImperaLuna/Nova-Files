@@ -80,7 +80,10 @@ impl MainWindow {
                 this.pointer_carried(dragging.then_some(event.position), cx);
             }))
             .when(main, |root| root.track_focus(&self.focus))
-            .on_action(cx.listener(|this, _: &GoUp, _, _| this.go_up()))
+            .on_action(cx.listener(|this, _: &GoUp, _, cx| {
+                this.go_up();
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &TypePath, window, cx| this.type_path(window, cx)))
             .on_action(cx.listener(|this, _: &GoBack, _, cx| this.go_back(cx)))
             .on_action(cx.listener(|this, _: &EraseLetter, _, cx| {

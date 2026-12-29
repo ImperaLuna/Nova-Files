@@ -1,0 +1,23 @@
+# nova-files-network-api
+#
+# What clients and the core say about network folders: the shares that are
+# connected or kept, the address one is typed as, and the service that
+# connects them. Plain std types, no I/O.
+#
+# Allowed outside crates: none
+# Allowed workspace crates:
+# - nova-files-api
+
+[package]
+name = "nova-files-network-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nova-files-api.workspace = true

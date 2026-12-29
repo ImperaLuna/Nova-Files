@@ -278,7 +278,7 @@ pub mod size {
     pub const GRIP_REACH: Pixels = px(8.0);
     pub const GRIP_LINE: Pixels = px(2.0);
     pub const PLACE_HEIGHT: Pixels = px(34.0);
-    pub const DRIVES_MAX_HEIGHT: Pixels = px(200.0);
+    pub const DRIVES_MAX_HEIGHT: Pixels = px(260.0);
     pub const OPEN_MAX_SHARE: f32 = 0.42;
     pub const TAB_CLOSE: Pixels = px(22.0);
     pub const TAB_CLOSE_ICON: Pixels = px(12.0);

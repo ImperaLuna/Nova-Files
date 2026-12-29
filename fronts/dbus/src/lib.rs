@@ -3,9 +3,11 @@
 mod application;
 mod desktop_look;
 mod drives;
+mod errors;
 mod file_chooser;
 mod file_manager;
 mod files;
+mod gvfs;
 mod holds;
 mod portal_options;
 mod search;
@@ -39,6 +41,7 @@ pub use file_manager::{
     MAX_URIS as FILE_MANAGER_MAX_URIS, OBJECT_PATH as FILE_MANAGER_OBJECT_PATH,
 };
 pub use files::INTERFACE as FILES_INTERFACE;
+pub use gvfs::{GVFS, Gvfs, TRACKER_PATH as GVFS_PATH};
 pub use holds::{Hold, HoldError, Holds};
 pub use nova_files_api::APP_ID;
 pub use search::{

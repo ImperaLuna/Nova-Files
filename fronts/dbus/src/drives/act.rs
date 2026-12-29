@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use nova_files_drives_api::{DriveAction, DriveFailure, DriveId, Password, VolumeId};
-use zbus::DBusError as _;
 use zbus::blocking::fdo::ObjectManagerProxy;
 use zbus::blocking::{Connection, Proxy, proxy};
 use zbus::proxy::CacheProperties;
@@ -11,6 +10,7 @@ use zbus::zvariant::{OwnedObjectPath, Value};
 
 use super::objects::{self, CLEARTEXT_DEVICE, DRIVE, ENCRYPTED, FILESYSTEM};
 use super::{UDISKS, UDISKS_PATH};
+use crate::errors::{NO_SERVICE, named};
 use crate::{Bus, connect_within_timeout};
 
 pub const ACTION_TIMEOUT: Duration = Duration::from_mins(2);
@@ -42,10 +42,6 @@ const GONE: [&str; 3] = [
     "org.freedesktop.DBus.Error.UnknownObject",
     "org.freedesktop.DBus.Error.UnknownInterface",
     "org.freedesktop.DBus.Error.UnknownMethod",
-];
-const NO_SERVICE: [&str; 2] = [
-    "org.freedesktop.DBus.Error.ServiceUnknown",
-    "org.freedesktop.DBus.Error.NameHasNoOwner",
 ];
 const TIMED_OUT: [&str; 3] = [
     "org.freedesktop.DBus.Error.NoReply",
@@ -119,19 +115,6 @@ fn unmount(connection: &Connection, volume: &OwnedObjectPath) -> Result<(), Driv
 
 fn is(error: &zbus::Error, name: &str) -> bool {
     named(error).is_some_and(|(error_name, _)| error_name == name)
-}
-
-fn named(error: &zbus::Error) -> Option<(String, String)> {
-    match error {
-        zbus::Error::MethodError(name, text, _) => {
-            Some((name.to_string(), text.clone().unwrap_or_default()))
-        }
-        zbus::Error::FDO(error) => Some((
-            error.name().to_string(),
-            error.description().unwrap_or_default().to_owned(),
-        )),
-        _ => None,
-    }
 }
 
 fn eject(connection: &Connection, drive: &DriveId) -> Result<(), DriveFailure> {

@@ -1,0 +1,232 @@
+#![forbid(unsafe_code)]
+
+mod connecting;
+mod copies;
+mod island;
+mod login;
+mod rows;
+mod waiting;
+
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gpui::{App, Context, SharedString, Subscription, Task, WeakEntity};
+use nova_files_api::{Command as BaseCommand, Entry, Event as BaseEvent, Listing};
+use nova_files_network_api::{Command, Event, NetworkList, Share};
+use nova_files_shell::assets::Icon;
+use nova_files_shell::{FolderRoot, Host, Location, NavEvent, Part, SidebarAt, Slots};
+
+use connecting::Connecting;
+use copies::Copies;
+use waiting::Waiting;
+
+pub use island::Said;
+
+const OWNER: &str = "network";
+
+pub struct NetworkPart {
+    host: Host,
+    this: WeakEntity<Self>,
+    list: Arc<NetworkList>,
+    showing: Option<Showing>,
+    gone: Vec<Share>,
+    copies: Copies,
+    waiting: Option<Waiting>,
+    arriving: Option<PathBuf>,
+    _watching: Vec<Subscription>,
+}
+
+enum Showing {
+    Connecting(Connecting),
+    Failed {
+        name: SharedString,
+        said: Said,
+        retry: Option<Connecting>,
+    },
+    Waiting(Share),
+    Gone {
+        share: Share,
+        checking: bool,
+        wanted: Option<PathBuf>,
+    },
+    Copying {
+        share: Share,
+        items: usize,
+    },
+}
+
+impl NetworkPart {
+    fn send(&self, command: Command) {
+        self.host.link.send(command).ok();
+    }
+
+    fn go(&self, folder: PathBuf, cx: &mut Context<Self>) {
+        let place = Location::Folder(folder);
+        self.host.nav.update(cx, |nav, cx| nav.go(place, cx));
+    }
+
+    fn show(&mut self, showing: Option<Showing>, cx: &mut Context<Self>) {
+        self.showing = showing;
+        cx.notify();
+    }
+
+    fn here(&self, cx: &App) -> Option<PathBuf> {
+        let scene = self.host.scene(cx);
+        let folder = scene.location.as_ref().and_then(Location::folder)?;
+        Some(folder.to_path_buf())
+    }
+
+    fn share_holding(&self, folder: &Path) -> Option<&Share> {
+        self.list
+            .connected
+            .iter()
+            .find(|connected| folder.starts_with(&connected.folder))
+            .map(|connected| &connected.share)
+    }
+
+    fn folder_of(&self, share: &Share) -> Option<&Path> {
+        self.list
+            .connected
+            .iter()
+            .find(|connected| connected.share.same_folder(share))
+            .map(|connected| connected.folder.as_path())
+    }
+
+    fn is_gone(&self, share: &Share) -> bool {
+        self.gone.iter().any(|gone| gone.same_folder(share))
+    }
+
+    fn arrived(&mut self, event: Event, cx: &mut Context<Self>) {
+        match event {
+            Event::Network(list) => self.list_arrived(list, cx),
+            Event::LoginNeeded { id, asked, again } => self.login_needed(id, asked, again, cx),
+            Event::Connected { id, result } => self.connected(id, result, cx),
+            Event::Disconnected { share, result } => {
+                if let Err(failure) = result {
+                    writeln!(io::stderr(), "nova-files: {share:?} stays: {failure:?}").ok();
+                    let words = format!("Couldn't disconnect {}", share.name);
+                    self.host
+                        .island
+                        .update(cx, |island, cx| island.note(words, None, cx));
+                }
+            }
+            Event::Checked { share, answers } => self.checked(&share, answers, cx),
+        }
+        cx.notify();
+    }
+
+    fn list_arrived(&mut self, list: Arc<NetworkList>, cx: &mut Context<Self>) {
+        let here = self.here(cx);
+        let before = here.as_deref().and_then(|here| self.share_holding(here));
+        let left = before.cloned();
+        self.list = list;
+        let connected = &self.list.connected;
+        self.gone
+            .retain(|gone| connected.iter().any(|now| now.share.same_folder(gone)));
+        let roots = connected.iter().map(|connected| FolderRoot {
+            at: connected.folder.clone(),
+            label: connected.share.name.clone().into(),
+            icon: Icon::Network,
+            within: Some(connected.share.server.clone().into()),
+            address: connected.share.address(),
+        });
+        self.host.rules.set_roots(OWNER, roots.collect());
+        if left.is_some_and(|share| self.folder_of(&share).is_none()) {
+            self.showing = None;
+            self.go(self.host.home.clone(), cx);
+        }
+    }
+
+    pub fn disconnect(&mut self, share: Share, cx: &mut Context<Self>) {
+        let items = self
+            .folder_of(&share)
+            .map_or(0, |folder| self.copies.items_in(folder));
+        if items > 0 {
+            self.show(Some(Showing::Copying { share, items }), cx);
+        } else {
+            self.disconnect_now(share, cx);
+        }
+    }
+
+    fn disconnect_now(&mut self, share: Share, cx: &mut Context<Self>) {
+        if let Some(folder) = self.folder_of(&share) {
+            for job in self.copies.jobs_in(folder) {
+                self.host.link.send(BaseCommand::CancelJob(job)).ok();
+            }
+        }
+        self.show(None, cx);
+        self.send(Command::Disconnect(share));
+    }
+
+    fn keep(&self, share: Share, keep: bool) {
+        self.send(Command::Keep { share, keep });
+    }
+
+    fn left(&mut self, cx: &mut Context<Self>) {
+        if let Some(Showing::Connecting(connecting)) = &self.showing {
+            self.send(Command::Cancel(connecting.id));
+        }
+        self.arriving = None;
+        self.show(None, cx);
+    }
+
+    fn watch(&mut self, event: &BaseEvent, cx: &mut Context<Self>) {
+        self.copies.watch(event);
+        if let BaseEvent::FolderUnreadable { path, .. } = event {
+            self.unreadable(path, cx);
+        }
+    }
+
+    fn listed(&mut self, listing: &Listing, _: bool, cx: &mut Context<Self>) {
+        self.arriving = None;
+        if let Some(share) = self.share_holding(&listing.path).cloned() {
+            self.answers(&share, cx);
+        }
+    }
+
+    fn dims(&self, _: &Entry, cx: &App) -> bool {
+        !self.gone.is_empty()
+            && self
+                .here(cx)
+                .and_then(|here| self.share_holding(&here).cloned())
+                .is_some_and(|share| self.is_gone(&share))
+    }
+}
+
+impl Part for NetworkPart {
+    fn open(host: &Host, cx: &mut Context<Self>) -> Self {
+        host.link.send(Command::Watch).ok();
+        let left = cx.subscribe(&host.nav, |part, _, event: &NavEvent, cx| {
+            if *event == NavEvent::Left {
+                part.left(cx);
+            }
+        });
+        let going = cx.observe(&host.entries, |part, _, cx| part.look_out(cx));
+        Self {
+            host: host.clone(),
+            this: cx.entity().downgrade(),
+            list: Arc::default(),
+            showing: None,
+            gone: Vec::new(),
+            copies: Copies::default(),
+            waiting: None,
+            arriving: None,
+            _watching: vec![left, going],
+        }
+    }
+
+    fn slots(slots: &mut Slots<Self>) {
+        slots.on_event(Self::arrived);
+        slots.sends::<Command>();
+        slots.watch(Self::watch);
+        slots.listed(Self::listed);
+        slots.dims(Self::dims);
+        slots.addressed(Self::addressed);
+        slots.sidebar(SidebarAt::Drives, rows::rows);
+        slots.row_menu(rows::row_menu);
+        slots.island(island::applies, island::island);
+    }
+}
+
+type Timer = Task<()>;

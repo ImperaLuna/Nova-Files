@@ -335,6 +335,7 @@ impl MainWindow {
         {
             let id = folder.id;
             self.open_entry(id);
+            cx.notify();
             return;
         }
         let folders: Vec<PathBuf> = entries

@@ -6,7 +6,7 @@ use gpui::{Pixels, SharedString};
 use crate::assets::Icon;
 use crate::location::{Location, PageRef};
 use crate::published::KnownFolders;
-use crate::rules::FolderName;
+use crate::rules::{FolderName, FolderRoot};
 
 const ROOT_FOLDER: &str = "/";
 const HOME_LABEL: &str = "Home";
@@ -52,7 +52,7 @@ pub fn under_home<'a>(folder: &'a Path, home: &Path) -> Option<&'a Path> {
 }
 
 pub fn crumbs(folder: &Path, home: &Path, known: &KnownFolders) -> Vec<Crumb> {
-    let (root, mut crumbs) = if under_home(folder, home).is_some() {
+    let (root, crumbs) = if under_home(folder, home).is_some() {
         let crumb = Crumb::new(home.to_path_buf(), HOME_LABEL.into(), Icon::Home);
         (home, vec![crumb])
     } else {
@@ -60,6 +60,23 @@ pub fn crumbs(folder: &Path, home: &Path, known: &KnownFolders) -> Vec<Crumb> {
         let crumb = Crumb::new(root.to_path_buf(), COMPUTER_LABEL.into(), Icon::Drive);
         (root, vec![crumb])
     };
+    down_to(folder, root, crumbs, known)
+}
+
+pub fn rooted(folder: &Path, root: FolderRoot, known: &KnownFolders) -> Vec<Crumb> {
+    let within = root.within.map(|label| Crumb {
+        opens: None,
+        label,
+        icon: root.icon,
+        shows_icon: false,
+        here: false,
+    });
+    let at = Crumb::new(root.at.clone(), root.label, root.icon);
+    let crumbs = within.into_iter().chain([at]).collect();
+    down_to(folder, &root.at, crumbs, known)
+}
+
+fn down_to(folder: &Path, root: &Path, mut crumbs: Vec<Crumb>, known: &KnownFolders) -> Vec<Crumb> {
     let mut path = root.to_path_buf();
     let below = folder.strip_prefix(root).unwrap_or(folder);
     for part in below.components() {
@@ -273,6 +290,30 @@ mod tests {
         let found = of(&folder);
         assert_eq!(labels(&found), ["Computer", "tmp", "caf\u{FFFD}"]);
         assert_eq!(found[2].folder(), Some(folder.as_path()));
+    }
+
+    #[test]
+    fn a_folder_under_a_root_of_its_own_starts_there() {
+        let root = FolderRoot {
+            at: PathBuf::from("/run/net/media"),
+            label: "media".into(),
+            icon: Icon::Network,
+            within: Some("nas".into()),
+            address: "smb://nas/media".to_owned(),
+        };
+        let folder = Path::new("/run/net/media/Films");
+        assert_eq!(root.address_of(folder), "smb://nas/media/Films");
+        assert_eq!(
+            root.address_of(Path::new("/run/net/media/100%")),
+            "smb://nas/media/100%25"
+        );
+        let found = rooted(folder, root, &KnownFolders::default());
+        assert_eq!(labels(&found), ["nas", "media", "Films"]);
+        assert_eq!(found[0].folder(), None);
+        assert_eq!(found[1].folder(), Some(Path::new("/run/net/media")));
+        assert_eq!(found[2].folder(), Some(folder));
+        let shown: Vec<bool> = found.iter().map(|crumb| crumb.shows_icon).collect();
+        assert_eq!(shown, [true, false, true]);
     }
 
     const WIDTHS: [Pixels; 5] = [px(60.0), px(80.0), px(90.0), px(40.0), px(70.0)];

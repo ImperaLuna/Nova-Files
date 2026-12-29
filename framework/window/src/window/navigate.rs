@@ -24,6 +24,7 @@ impl MainWindow {
         if let Some(place) = self.history.back() {
             self.went_elsewhere();
             self.go_to(&place, cx);
+            cx.notify();
         }
     }
 
@@ -31,6 +32,7 @@ impl MainWindow {
         if let Some(place) = self.history.forward() {
             self.went_elsewhere();
             self.go_to(&place, cx);
+            cx.notify();
         }
     }
 
@@ -157,7 +159,12 @@ impl MainWindow {
         if let Some(Location::Page(page)) = self.location() {
             return page.parent();
         }
-        self.folder()?.parent().map(Path::to_path_buf)
+        let folder = self.folder()?;
+        let root = self.host.rules.root_of(folder);
+        if root.is_some_and(|root| root.at == folder) {
+            return None;
+        }
+        folder.parent().map(Path::to_path_buf)
     }
 
     pub fn go_up(&mut self) {

@@ -87,6 +87,7 @@ trait OpenPart {
     fn row_mark(&self, entry: &Entry, cx: &App) -> Option<AnyElement>;
     fn row_picture(&self, entry: &Entry, cx: &App) -> Option<Arc<RenderImage>>;
     fn open_entry(&self, entry: &Entry, path: &Path, cx: &mut App) -> bool;
+    fn addressed(&self, address: Option<&str>, cx: &mut App) -> bool;
     fn typed(&self, jump: &Jump, scene: &Scene, cx: &mut App) -> bool;
     fn key_down(&self, event: &KeyDownEvent, scene: &Scene, cx: &mut App) -> bool;
     fn wheel(&self, event: &ScrollEvent, cx: &mut App) -> bool;
@@ -469,6 +470,15 @@ impl<P: Part> OpenPart for Opened<P> {
                 .opens
                 .iter()
                 .any(|opens| opens(part, entry, path, cx))
+        })
+    }
+
+    fn addressed(&self, address: Option<&str>, cx: &mut App) -> bool {
+        self.entity.update(cx, |part, cx| {
+            self.slots
+                .addressed
+                .iter()
+                .any(|addressed| addressed(part, address, cx))
         })
     }
 
