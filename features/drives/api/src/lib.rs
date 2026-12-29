@@ -12,9 +12,10 @@ use std::sync::Arc;
 
 pub use disk_space::{DiskSpace, MAX_DISK_SPACE_PATHS, PathSpace};
 pub use drive::{
-    Drive, DriveAction, DriveFailure, DriveId, DriveList, DriveOffer, DriveService, Password,
-    Volume, VolumeId,
+    Drive, DriveAction, DriveFailure, DriveId, DriveList, DriveOffer, DriveService, Volume,
+    VolumeId,
 };
+pub use nova_files_api::Password;
 
 /// A request from a client about drives.
 #[derive(Debug, Clone, PartialEq, Eq)]

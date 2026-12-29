@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 
 use std::ffi::OsString;
-use std::fmt;
 use std::path::PathBuf;
 
+pub use nova_files_api::Password;
 use nova_files_api::archive::{SEVEN_ZIP, TAR_GZ, TAR_XZ, TAR_ZST, ZIP};
 use nova_files_api::{Answer, Question};
 
@@ -135,18 +135,6 @@ pub static PASSWORD_WRONG: Question = Question::new("password wrong", &[Answer::
 /// [`PASSWORD_NEEDED`] is. An empty one is asked again.
 pub static PASSWORD_TO_LOCK: Question = Question::new("password to lock", &[Answer::Retry]);
 
-/// The reply to [`PASSWORD_NEEDED`], [`PASSWORD_WRONG`] or
-/// [`PASSWORD_TO_LOCK`]. It never
-/// shows in logs.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Password(pub String);
-
-impl fmt::Debug for Password {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Password(..)")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use nova_files_api::archive::ENDINGS;
@@ -167,13 +155,5 @@ mod tests {
         for packing in Packing::ALL {
             assert!(ENDINGS.contains(&packing.ending()), "{packing:?}");
         }
-    }
-
-    #[test]
-    fn a_password_never_shows_in_logs() {
-        assert_eq!(
-            format!("{:?}", Password("hunter2".to_owned())),
-            "Password(..)"
-        );
     }
 }
