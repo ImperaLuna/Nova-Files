@@ -60,6 +60,16 @@ impl From<Unheard> for Stopped {
     }
 }
 
+impl From<Stopped> for Ending {
+    fn from(stopped: Stopped) -> Self {
+        match stopped {
+            Stopped::Read(error) => Self::of_open(&error),
+            Stopped::Write(error) => Self::of_write(&error),
+            Stopped::Unheard => Self::Usage,
+        }
+    }
+}
+
 pub struct Recipe<'a> {
     pub packing: Packing,
     pub level: Level,
@@ -120,9 +130,7 @@ pub fn compress(
     };
     match result {
         Ok(()) => Ending::Done,
-        Err(Stopped::Read(error)) => Ending::of_open(&error),
-        Err(Stopped::Write(error)) => Ending::of_write(&error),
-        Err(Stopped::Unheard) => Ending::Usage,
+        Err(stopped) => stopped.into(),
     }
 }
 
@@ -133,7 +141,7 @@ fn zstd_level(level: Level) -> i32 {
 
 type Itself = (u64, u64);
 
-pub fn file_bytes(sources: &[&Path]) -> u64 {
+pub fn file_bytes(sources: &[&Path]) -> Result<u64, Ending> {
     let mut bytes = 0_u64;
     for source in sources {
         walk(source, Itself::default(), &mut |_, _, metadata| {
@@ -141,10 +149,9 @@ pub fn file_bytes(sources: &[&Path]) -> u64 {
                 bytes = bytes.saturating_add(metadata.len());
             }
             Ok(())
-        })
-        .ok();
+        })?;
     }
-    bytes
+    Ok(bytes)
 }
 
 fn walk(

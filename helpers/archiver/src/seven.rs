@@ -172,6 +172,10 @@ pub fn compress(
     (sources, level): (&[&Path], Level),
     out: &mut impl Write,
 ) -> Ending {
+    let total = match file_bytes(sources) {
+        Ok(total) => total,
+        Err(ending) => return ending,
+    };
     let level = format!("-mx={level}");
     let mut args: Vec<&OsStr> = vec!["a".as_ref(), "-t7z".as_ref(), level.as_ref()];
     if password.is_some() {
@@ -180,7 +184,7 @@ pub fn compress(
     args.extend(SWITCHES.iter().map(OsStr::new));
     args.extend([archive.as_os_str(), "--".as_ref()]);
     args.extend(sources.iter().map(|source| source.as_os_str()));
-    let mut share = Share::of(file_bytes(sources), Told::new(out));
+    let mut share = Share::of(total, Told::new(out));
     let mut folders = HashSet::new();
     let ending = follow(program, &args, password, true, |shown| {
         let name = match shown {
