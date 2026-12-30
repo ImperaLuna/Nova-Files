@@ -112,7 +112,7 @@ impl NetworkPart {
             };
             self.answers(share, cx);
             match wanted {
-                Some(Some(folder)) => self.go(folder, cx),
+                Some(Some(place)) => self.go(place, cx),
                 Some(None) => self.host.nav.update(cx, Navigator::reload),
                 None => {}
             }
@@ -128,9 +128,12 @@ impl NetworkPart {
         let entries = self.host.entries.read(cx);
         let going = entries
             .going()
-            .and_then(Location::folder)
-            .filter(|folder| self.share_holding(folder).is_some_and(|on| on == share))
-            .map(Path::to_path_buf);
+            .filter(|going| {
+                let folder = going.folder();
+                let on = folder.and_then(|folder| self.share_holding(folder));
+                on.is_some_and(|on| on == share)
+            })
+            .cloned();
         let here = self
             .here(cx)
             .is_some_and(|here| self.share_holding(&here).is_some_and(|on| on == share));
@@ -162,10 +165,12 @@ impl NetworkPart {
         self.show(Some(gone), cx);
     }
 
-    pub(crate) fn ask_about(&mut self, share: Share, cx: &mut Context<Self>) {
-        let wanted = self
-            .connected_as(&share)
-            .map(|connected| connected.start.clone());
+    pub(crate) fn ask_about(
+        &mut self,
+        share: Share,
+        wanted: Option<Location>,
+        cx: &mut Context<Self>,
+    ) {
         let gone = Showing::Gone {
             share,
             checking: false,
@@ -187,7 +192,13 @@ impl NetworkPart {
     }
 
     pub(crate) fn answers(&mut self, share: &Share, cx: &mut Context<Self>) {
+        let was_gone = self.is_gone(share);
         self.gone.retain(|gone| !gone.same_folder(share));
+        if was_gone {
+            for gone in self.gone.iter().filter(|gone| gone.same_server(share)) {
+                self.send(Command::Check(gone.clone()));
+            }
+        }
         self.broken.retain(|broken| !broken.same_folder(share));
         let about = matches!(
             &self.showing,

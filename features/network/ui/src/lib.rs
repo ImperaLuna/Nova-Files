@@ -18,7 +18,7 @@ use gpui::{App, Context, SharedString, Subscription, Task, WeakEntity};
 use nova_files_api::{Entry, Event as BaseEvent, Listing};
 use nova_files_network_api::{
     Address, Command, ConnectId, Connected, Event, NetworkFailure, NetworkList, Scheme, Server,
-    Share,
+    Share, Target,
 };
 use nova_files_shell::assets::Icon;
 use nova_files_shell::{FolderRoot, Host, Location, NavEvent, Part, SidebarAt, Slots};
@@ -43,6 +43,7 @@ pub struct NetworkPart {
     waiting: Option<Waiting>,
     arriving: Option<(PathBuf, From)>,
     several: Option<VecDeque<Share>>,
+    leaving: Option<Server>,
     _watching: Vec<Subscription>,
 }
 
@@ -60,10 +61,10 @@ enum Showing {
     Gone {
         share: Share,
         checking: bool,
-        wanted: Option<PathBuf>,
+        wanted: Option<Location>,
     },
     Copying {
-        share: Share,
+        target: Target,
         items: usize,
     },
 }
@@ -87,8 +88,7 @@ impl NetworkPart {
         self.host.link.send(command).ok();
     }
 
-    fn go(&self, folder: PathBuf, cx: &mut Context<Self>) {
-        let place = Location::Folder(folder);
+    fn go(&self, place: Location, cx: &mut Context<Self>) {
         self.host.nav.update(cx, |nav, cx| nav.go(place, cx));
     }
 
@@ -134,20 +134,26 @@ impl NetworkPart {
         self.gone.iter().any(|gone| gone.same_folder(share))
     }
 
+    fn gone_on(&self, server: &Server) -> Option<&Share> {
+        self.gone.iter().find(|gone| gone.on().same_server(server))
+    }
+
     fn arrived(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
             Event::Network(list) => self.list_arrived(list, cx),
             Event::LoginNeeded { id, asked, again } => self.login_needed(id, asked, again, cx),
             Event::KeyUnknown { id, fingerprint } => self.key_unknown(id, fingerprint, cx),
             Event::Connected { id, result } => self.connected(id, result, cx),
-            Event::Disconnected { share, result } => match result {
+            Event::Disconnected { target, result } => match result {
                 Ok(()) => {}
                 Err(NetworkFailure::Copying { items }) => {
-                    self.show(Some(Showing::Copying { share, items }), cx);
+                    self.leaving = None;
+                    self.show(Some(Showing::Copying { target, items }), cx);
                 }
                 Err(failure) => {
-                    writeln!(io::stderr(), "nova-files: {share:?} stays: {failure:?}").ok();
-                    let words = format!("Couldn't disconnect {}", share.label());
+                    self.leaving = None;
+                    writeln!(io::stderr(), "nova-files: {target:?} stays: {failure:?}").ok();
+                    let words = format!("Couldn't disconnect {}", target.label());
                     self.host
                         .island
                         .update(cx, |island, cx| island.note(words, None, cx));
@@ -190,15 +196,50 @@ impl NetworkPart {
             } else {
                 self.show(None, cx);
             }
-            self.go(self.host.home.clone(), cx);
+            self.go_home(cx);
+        }
+        self.leave_list(cx);
+    }
+
+    fn go_home(&self, cx: &mut Context<Self>) {
+        self.go(Location::Folder(self.host.home.clone()), cx);
+    }
+
+    fn leave_list(&mut self, cx: &mut Context<Self>) {
+        let connected = &self.list.connected;
+        let left = self.leaving.take_if(|server| {
+            !connected
+                .iter()
+                .any(|connected| connected.share.on().same_server(server))
+        });
+        let on_its_list = left.is_some_and(|server| {
+            let scene = self.host.scene(cx);
+            scene
+                .on_page::<SharesPage>()
+                .is_some_and(|page| page.server.same_server(&server))
+        });
+        if on_its_list {
+            self.go_home(cx);
         }
     }
 
-    pub fn disconnect(&mut self, share: Share, anyway: bool, cx: &mut Context<Self>) {
+    pub fn disconnect(&mut self, target: Target, anyway: bool, cx: &mut Context<Self>) {
         if self.connecting().is_none() {
             self.show(None, cx);
         }
-        self.send(Command::Disconnect { share, anyway });
+        if let Target::Server(server) = &target {
+            self.leaving = Some(server.clone());
+        }
+        self.send(Command::Disconnect { target, anyway });
+    }
+
+    fn row_of(&self, share: &Share) -> Target {
+        let server = share.on();
+        if self.keeps_server(&server) {
+            Target::Server(server)
+        } else {
+            Target::Share(share.clone())
+        }
     }
 
     fn copy_broke(&mut self, broken: &Broken) {
@@ -218,8 +259,8 @@ impl NetworkPart {
         self.broken.iter().any(|broken| broken.same_folder(share))
     }
 
-    fn keep(&self, share: Share, keep: bool) {
-        self.send(Command::Keep { share, keep });
+    fn keep(&self, target: Target, keep: bool) {
+        self.send(Command::Keep { target, keep });
     }
 
     fn left(&mut self, cx: &mut Context<Self>) {
@@ -286,6 +327,7 @@ impl Part for NetworkPart {
             waiting: None,
             arriving: None,
             several: None,
+            leaving: None,
             _watching: vec![left, going],
         }
     }

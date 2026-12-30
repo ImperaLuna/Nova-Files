@@ -228,7 +228,7 @@ fn only_a_remembered_login_that_worked_keeps_the_share() {
     store.answer((ME, FIRST), &Answer::Login(login("wrong", true)));
     asks_again(&client);
     store.answer((ME, FIRST), &Answer::Login(login("right", true)));
-    assert_eq!(client.list().kept, [share("media")]);
+    assert_eq!(client.list().kept, [target("media")]);
     assert_eq!(client.next(), done(Ok(folder("media"))));
 }
 
@@ -292,16 +292,16 @@ fn without_a_service_nothing_connects_and_kept_shares_still_show() {
     let store = Store::open(Some(state.path()));
     store.listen(ME, &client.events).unwrap();
     assert_eq!(client.list(), NetworkList::default());
-    store.keep(share("media"), true);
-    store.keep(share("media"), true);
-    assert_eq!(client.list().kept, [share("media")]);
+    store.keep(target("media"), true);
+    store.keep(target("media"), true);
+    assert_eq!(client.list().kept, [target("media")]);
     connect(&store, &client, "media");
     assert_eq!(client.next(), done(Err(NetworkFailure::NoService)));
-    store.disconnect(&client.events, share("media")).unwrap();
+    store.disconnect(&client.events, target("media")).unwrap();
     assert_eq!(
         client.next(),
         Event::Disconnected {
-            share: share("media"),
+            target: target("media"),
             result: Err(NetworkFailure::NoService)
         }
     );
@@ -400,11 +400,71 @@ fn copies_in_a_connected_share_are_counted() {
         items: 2,
         jobs: vec![JobId(1)],
     };
-    assert_eq!(store.copies_in(&share("media"), &running), copies);
+    assert_eq!(store.copies_in(&target("media"), &running), copies);
     assert_eq!(
-        store.copies_in(&share("other"), &running),
+        store.copies_in(&target("other"), &running),
         Copies::default()
     );
+}
+
+#[test]
+fn a_server_disconnects_every_share_on_it_and_counts_their_copies_once() {
+    let (store, scripted) = store(Box::new(takes_the_right_password));
+    let client = Client::new();
+    store.listen(ME, &client.events).unwrap();
+    client.list();
+    let other = Share::new("other", None, "media", None);
+    let as_me = Share::new("nas", None, "photos", Some("me"));
+    scripted.report(vec![
+        connected("media"),
+        at(&as_me, folder("photos")),
+        at(&other, folder("other")),
+    ]);
+    client.list();
+    let across = nova_files_transfer_api::copy(
+        vec!["/net/media/a".into(), "/net/media/b".into()],
+        "/net/photos".into(),
+    );
+    let elsewhere = nova_files_transfer_api::copy(vec!["/a".into()], "/net/other".into());
+    let running = [(JobId(1), across), (JobId(2), elsewhere)];
+    let copies = Copies {
+        items: 2,
+        jobs: vec![JobId(1)],
+    };
+    let server = Target::Server(nas());
+    assert_eq!(store.copies_in(&server, &running), copies);
+
+    store.disconnect(&client.events, server).unwrap();
+    let mut told: Vec<_> = (0..2)
+        .map(|_| match client.next() {
+            Event::Disconnected { target, result } => {
+                assert_eq!(result, Ok(()));
+                target.address()
+            }
+            other => panic!("not disconnected: {other:?}"),
+        })
+        .collect();
+    told.sort();
+    assert_eq!(told, ["smb://me@nas/photos", "smb://nas/media"]);
+    let mut asked = lock(&scripted.disconnected).clone();
+    asked.sort();
+    let mut on_nas = [share("media"), as_me];
+    on_nas.sort();
+    assert_eq!(asked, on_nas);
+}
+
+#[test]
+fn a_remembered_login_adds_no_share_to_a_kept_server() {
+    let (store, _) = store(Box::new(takes_the_right_password));
+    let client = Client::new();
+    store.listen(ME, &client.events).unwrap();
+    client.list();
+    store.keep(Target::Server(nas()), true);
+    assert_eq!(client.list().kept, [Target::Server(nas())]);
+    connect(&store, &client, "media");
+    asks_again(&client);
+    store.answer((ME, FIRST), &Answer::Login(login("right", true)));
+    assert_eq!(client.next(), done(Ok(folder("media"))));
 }
 
 #[test]
@@ -546,7 +606,9 @@ fn only_an_sftp_server_that_ends_by_itself_is_lost() {
     assert_eq!(client.list().lost, none);
 
     let disconnect = || {
-        store.disconnect(&client.events, pi.clone()).unwrap();
+        store
+            .disconnect(&client.events, Target::Share(pi.clone()))
+            .unwrap();
         assert!(matches!(client.next(), Event::Disconnected { .. }));
     };
     disconnect();
@@ -581,7 +643,7 @@ fn remember_holds_when_a_code_follows_the_password() {
     store.answer((ME, FIRST), &Answer::Login(login("pw", true)));
     asks(&client);
     store.answer((ME, FIRST), &Answer::Login(login("123456", false)));
-    assert_eq!(client.list().kept, [pi]);
+    assert_eq!(client.list().kept, [Target::Share(pi)]);
 }
 
 fn asked_plainly() -> LoginAsked {

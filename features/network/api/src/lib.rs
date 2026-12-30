@@ -22,7 +22,7 @@ pub use service::{
     Answer, Ask, Asked, Connected, Login, LoginAsked, NetworkFailure, NetworkOffer, NetworkService,
 };
 
-/// The most shares that can be kept; one past it isn't.
+/// The most shares and servers that can be kept; one past it isn't.
 pub const MAX_KEPT: usize = 64;
 
 /// Names one [`Command::Connect`]. The client picks it; the core only
@@ -36,8 +36,9 @@ pub struct NetworkList {
     /// The ones that are connected, by whichever program, in the order the
     /// system gives them.
     pub connected: Vec<Connected>,
-    /// The ones to show even while they aren't connected, oldest first.
-    pub kept: Vec<Share>,
+    /// The ones to show even while they aren't connected, and the servers to
+    /// show in place of their shares, oldest first.
+    pub kept: Vec<Target>,
     /// The SFTP ones that were connected in the list before this one and
     /// ended without [`Command::Disconnect`], as they do when the server
     /// goes away.
@@ -70,12 +71,14 @@ pub enum Command {
     Trust(ConnectId),
     /// Give up on connect `id`.
     Cancel(ConnectId),
-    /// Disconnect the share. The answer is [`Event::Disconnected`]: with
-    /// [`NetworkFailure::Copying`] while a copy to or from it runs, unless
-    /// `anyway`, which cancels the copy first.
-    Disconnect { share: Share, anyway: bool },
-    /// Show the share while it isn't connected too, or stop doing so.
-    Keep { share: Share, keep: bool },
+    /// Disconnect the share, or every connected one on the server. The answer
+    /// is an [`Event::Disconnected`] for each share, or a single one with
+    /// [`NetworkFailure::Copying`] while a copy to or from any of them runs,
+    /// unless `anyway`, which cancels the copy first.
+    Disconnect { target: Target, anyway: bool },
+    /// Show the share or the server while it isn't connected too, or stop
+    /// doing so.
+    Keep { target: Target, keep: bool },
     /// Ask whether a connected share still answers. The answer is
     /// [`Event::Checked`].
     Check(Share),
@@ -114,7 +117,8 @@ pub enum Event {
     },
     /// [`Command::Disconnect`] is done.
     Disconnected {
-        share: Share,
+        /// The share, or what [`Command::Disconnect`] named when a copy holds it.
+        target: Target,
         result: Result<(), NetworkFailure>,
     },
     /// Whether the share answers, for [`Command::Check`].

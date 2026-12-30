@@ -139,25 +139,36 @@ impl Store {
         }
     }
 
-    pub fn copies_in(&self, share: &Share, running: &[(JobId, Operation)]) -> Copies {
+    pub fn copies_in(&self, target: &Target, running: &[(JobId, Operation)]) -> Copies {
         let mut copies = Copies::default();
-        let connected = lock(&self.shared).connected(share);
-        if let Some(Connected { folder, .. }) = connected {
-            for (job, operation) in running {
-                let items = items_in(operation, &folder);
-                if items > 0 {
-                    copies.items += items;
-                    copies.jobs.push(*job);
-                }
+        let connected = lock(&self.shared).connected_in(target);
+        let folders: Vec<&Path> = connected.iter().map(|on| on.folder.as_path()).collect();
+        for (job, operation) in running {
+            let items = items_in(operation, &folders);
+            if items > 0 {
+                copies.items += items;
+                copies.jobs.push(*job);
             }
         }
         copies
     }
 
-    pub fn disconnect(&self, events: &Events, share: Share) -> Result<(), ClientGone> {
+    pub fn disconnect(&self, events: &Events, target: Target) -> Result<(), ClientGone> {
+        match target {
+            Target::Share(share) => self.disconnect_share(events, share),
+            Target::Server(_) => {
+                let connected = lock(&self.shared).connected_in(&target);
+                connected
+                    .into_iter()
+                    .try_for_each(|on| self.disconnect_share(events, on.share))
+            }
+        }
+    }
+
+    fn disconnect_share(&self, events: &Events, share: Share) -> Result<(), ClientGone> {
         let Some(service) = lock(&self.shared).service.clone() else {
             let result = Err(NetworkFailure::NoService);
-            return events.deliver(Event::Disconnected { share, result });
+            return events.deliver(disconnected(share, result));
         };
         lock(&self.shared).disconnecting.push(share.clone());
         let shared = Arc::downgrade(&self.shared);
@@ -171,29 +182,24 @@ impl Store {
                 {
                     lock(&shared).still_connected(&asked);
                 }
-                answers
-                    .deliver(Event::Disconnected {
-                        share: asked,
-                        result,
-                    })
-                    .ok();
+                answers.deliver(disconnected(asked, result)).ok();
             });
         match spawned {
             Ok(_) => Ok(()),
             Err(error) => {
                 lock(&self.shared).still_connected(&share);
                 let result = Err(NetworkFailure::Failed(error.to_string()));
-                events.deliver(Event::Disconnected { share, result })
+                events.deliver(disconnected(share, result))
             }
         }
     }
 
-    pub fn keep(&self, share: Share, keep: bool) {
+    pub fn keep(&self, target: Target, keep: bool) {
         let mut shared = lock(&self.shared);
         let changed = if keep {
-            shared.kept.keep(share)
+            shared.kept.keep(target)
         } else {
-            shared.kept.drop(&share)
+            shared.kept.drop(&target)
         };
         if changed {
             shared.tell();
@@ -278,7 +284,7 @@ impl Shared {
     fn list(&self) -> Arc<NetworkList> {
         Arc::new(NetworkList {
             connected: self.connected.clone(),
-            kept: self.kept.shares().to_vec(),
+            kept: self.kept.targets().to_vec(),
             lost: self.lost.clone(),
         })
     }
@@ -295,6 +301,11 @@ impl Shared {
             .iter()
             .find(|connected| connected.share.same_folder(share))
             .cloned()
+    }
+
+    fn connected_in(&self, target: &Target) -> Vec<Connected> {
+        let held = |connected: &&Connected| target.holds(&connected.share);
+        self.connected.iter().filter(held).cloned().collect()
     }
 
     pub fn login_for(&self, server: &Server) -> Option<Login> {
@@ -380,7 +391,8 @@ impl Connecting {
             {
                 if login.remember
                     && let Target::Share(share) = &self.to
-                    && shared.kept.keep(share.clone())
+                    && !shared.kept.covers(share)
+                    && shared.kept.keep(self.to.clone())
                 {
                     shared.tell();
                 }
@@ -470,6 +482,11 @@ impl Connecting {
 
 fn answer(events: &Events, id: ConnectId, result: Outcome) -> Result<(), ClientGone> {
     events.deliver(Event::Connected { id, result })
+}
+
+const fn disconnected(share: Share, result: Result<(), NetworkFailure>) -> Event {
+    let target = Target::Share(share);
+    Event::Disconnected { target, result }
 }
 
 fn seen(shared: &Weak<Mutex<Shared>>, connected: Vec<Connected>) {

@@ -61,8 +61,8 @@ pub fn move_into(sources: Vec<PathBuf>, into: PathBuf) -> Operation {
 }
 
 /// How many items `operation` copies or moves into, out of or within
-/// `folder`: none for any other job.
-pub fn items_in(operation: &Operation, folder: &Path) -> usize {
+/// any of `folders`, each counted once: none for any other job.
+pub fn items_in(operation: &Operation, folders: &[&Path]) -> usize {
     let Operation::Feature(job) = operation else {
         return 0;
     };
@@ -71,7 +71,7 @@ pub fn items_in(operation: &Operation, folder: &Path) -> usize {
         (None, Some(moved)) => (&moved.sources, &moved.into),
         (None, None) => return 0,
     };
-    let inside = |path: &PathBuf| path.starts_with(folder);
+    let inside = |path: &PathBuf| folders.iter().any(|folder| path.starts_with(folder));
     if inside(into) {
         sources.len()
     } else {
@@ -82,7 +82,7 @@ pub fn items_in(operation: &Operation, folder: &Path) -> usize {
 /// Whether `operation` copies or moves anything into, out of or within
 /// `folder`.
 pub fn touches(operation: &Operation, folder: &Path) -> bool {
-    items_in(operation, folder) > 0
+    items_in(operation, &[folder]) > 0
 }
 
 /// The words a copy and a move open their journal with, so a job left
@@ -146,13 +146,16 @@ mod tests {
         let paths = |paths: &[&str]| paths.iter().map(PathBuf::from).collect::<Vec<_>>();
         let share = Path::new("/net/media");
         let sources = paths(&["/net/media/a", "/home/b"]);
-        assert_eq!(items_in(&copy(sources.clone(), "/home".into()), share), 1);
+        assert_eq!(
+            items_in(&copy(sources.clone(), "/home".into()), &[share]),
+            1
+        );
         let into = PathBuf::from("/net/media/Films");
         assert_eq!(
-            items_in(&move_into(sources.clone(), into.clone()), share),
+            items_in(&move_into(sources.clone(), into.clone()), &[share]),
             2
         );
-        assert_eq!(items_in(&copy(paths(&["/a"]), "/b".into()), share), 0);
+        assert_eq!(items_in(&copy(paths(&["/a"]), "/b".into()), &[share]), 0);
         assert!(!touches(&link(sources, into), share));
     }
 }

@@ -13,7 +13,7 @@ impl Net<'_> {
         id
     }
 
-    fn list_arrives(&mut self) {
+    pub(super) fn list_arrives(&mut self) {
         let id = self.list_asked();
         let entries = (0..).zip(["C$", "media", "photos"]);
         let entries = entries.map(|(id, name)| Entry {
@@ -31,7 +31,7 @@ impl Net<'_> {
         assert!(self.on_list());
     }
 
-    fn list_fails(&mut self) {
+    pub(super) fn list_fails(&mut self) {
         let id = self.list_asked();
         self.tell_unread(id);
     }
@@ -45,7 +45,7 @@ impl Net<'_> {
         self.cx.run_until_parked();
     }
 
-    fn on_list(&self) -> bool {
+    pub(super) fn on_list(&self) -> bool {
         self.view.read_with(self.cx, |view, cx| {
             let scene = view.scene(cx);
             scene.on_page::<SharesPage>().is_some()

@@ -11,6 +11,7 @@ use nova_files_transfer_api::copy;
 
 use super::*;
 
+mod server;
 mod sftp;
 mod shares;
 
@@ -33,7 +34,7 @@ fn network(connected: &[&str], kept: &[&str]) -> NetworkEvent {
             .iter()
             .map(|name| mounted(share(name), Path::new("/net").join(name), ""))
             .collect(),
-        kept: kept.iter().map(share).collect(),
+        kept: kept.iter().map(share).map(Target::Share).collect(),
         lost: Vec::new(),
     }))
 }
@@ -359,21 +360,21 @@ fn the_menu_keeps_a_folder_and_lets_it_go(cx: &mut TestAppContext) {
         net.tell(network(&["media"], &kept));
         net.right_click("network-0");
         net.click("menu-2");
-        let share = media();
-        assert_eq!(net.sent(), [NetworkCommand::Keep { share, keep }]);
+        let target = Target::Share(media());
+        assert_eq!(net.sent(), [NetworkCommand::Keep { target, keep }]);
     }
 }
 
 fn disconnect(anyway: bool) -> NetworkCommand {
-    let share = media();
-    NetworkCommand::Disconnect { share, anyway }
+    let target = Target::Share(media());
+    NetworkCommand::Disconnect { target, anyway }
 }
 
 #[gpui::test]
 fn a_disconnect_asks_only_while_a_copy_runs(cx: &mut TestAppContext) {
     let mut net = Net::in_media(cx);
     let copying = || NetworkEvent::Disconnected {
-        share: media(),
+        target: Target::Share(media()),
         result: Err(NetworkFailure::Copying { items: 2 }),
     };
     net.click("network-0-button");
