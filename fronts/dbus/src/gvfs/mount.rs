@@ -1,14 +1,12 @@
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use nova_files_network_api::{AskLogin, NetworkFailure, Share, Target};
+use nova_files_network_api::{Ask, Connected, NetworkFailure, Scheme, Share, Target};
 use zbus::blocking::{Connection, Proxy, proxy};
 use zbus::proxy::CacheProperties;
 use zbus::zvariant::ObjectPath;
 
-use super::question::{self, Questions};
+use super::question::{self, Questions, Stop};
 use super::spec::{Mount, connected, is_of, spec_of};
 use super::{ALL, GVFS, LIST, TRACKER, TRACKER_PATH, reach, settle};
 use crate::errors::{NO_SERVICE, named};
@@ -32,21 +30,25 @@ const GIO_ERROR: &str = "org.gtk.GDBus.UnmappedGError.Quark._g_2dio_2derror_2dqu
 const NOT_SUPPORTED: &str = "15";
 const ALREADY_MOUNTED: &str = "17";
 const FAILED_HANDLED: &str = "30";
+const TIMED_OUT: &str = "24";
+const PERMISSION_DENIED: &str = "14";
+const HOST_NOT_FOUND: &str = "28";
+const CONNECTION_REFUSED: &str = "39";
 const NOTHING_THERE: &str = "No such file or directory";
+const OTHER_KEY: &str = "Host key verification failed";
 
-pub fn connect(bus: &Bus, share: &Share, ask: AskLogin) -> Result<PathBuf, NetworkFailure> {
-    let folder = mount(bus, &Target::Share(share.clone()), ask)?
+pub fn connect(bus: &Bus, share: &Share, ask: Ask) -> Result<Connected, NetworkFailure> {
+    let connected = mount(bus, &Target::Share(share.clone()), ask)?
         .as_ref()
         .and_then(connected)
-        .map(|connected| connected.folder)
         .ok_or_else(|| NetworkFailure::Failed("GVfs gave it no folder".to_owned()))?;
-    settle::until_readable(&folder);
-    Ok(folder)
+    settle::until_readable(&connected.start);
+    Ok(connected)
 }
 
-pub fn mount(bus: &Bus, to: &Target, ask: AskLogin) -> Result<Option<Mount>, NetworkFailure> {
-    let unreachable = Arc::new(AtomicBool::new(false));
-    let questions = Questions::new(to.server(), ask, Arc::clone(&unreachable));
+pub fn mount(bus: &Bus, to: &Target, ask: Ask) -> Result<Option<Mount>, NetworkFailure> {
+    let stopped = Arc::new(Mutex::new(None));
+    let questions = Questions::new(to.server(), Arc::clone(&ask), Arc::clone(&stopped));
     let connection = connect_within_timeout(bus.clone(), move |builder| {
         builder
             .method_timeout(CONNECT_TIMEOUT)
@@ -63,11 +65,15 @@ pub fn mount(bus: &Bus, to: &Target, ask: AskLogin) -> Result<Option<Mount>, Net
     if let Err(error) = mounted
         && !is_gio(&error, ALREADY_MOUNTED)
     {
-        return Err(if unreachable.load(Ordering::SeqCst) {
-            NetworkFailure::Unreachable
-        } else {
-            failure(&error, to)
-        });
+        let stopped = stopped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        return match stopped {
+            Some(Stop::KeySaved) => mount(bus, to, ask),
+            Some(Stop::Failed(failure)) => Err(failure),
+            None => Err(failure(&error, to)),
+        };
     }
     find(bus, to)
 }
@@ -129,10 +135,27 @@ pub fn failure(error: &zbus::Error, to: &Target) -> NetworkFailure {
     };
     if NO_SERVICE.contains(&name.as_str()) || is_gio(error, NOT_SUPPORTED) {
         NetworkFailure::NoService
+    } else if to.server().scheme == Scheme::Sftp {
+        ssh_failure(error, text, to)
     } else if !reach::answers(&to.server()) {
         NetworkFailure::Unreachable
     } else if text.contains(NOTHING_THERE) && matches!(to, Target::Share(_)) {
         NetworkFailure::NoShare
+    } else {
+        NetworkFailure::Failed(text)
+    }
+}
+
+fn ssh_failure(error: &zbus::Error, text: String, to: &Target) -> NetworkFailure {
+    let gone = [TIMED_OUT, HOST_NOT_FOUND, CONNECTION_REFUSED];
+    if gone.into_iter().any(|code| is_gio(error, code)) {
+        NetworkFailure::Unreachable
+    } else if is_gio(error, PERMISSION_DENIED) {
+        NetworkFailure::Refused
+    } else if text.contains(OTHER_KEY) {
+        NetworkFailure::KeyChanged
+    } else if !reach::answers(&to.server()) {
+        NetworkFailure::Unreachable
     } else {
         NetworkFailure::Failed(text)
     }

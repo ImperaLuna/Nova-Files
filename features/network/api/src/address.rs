@@ -1,5 +1,5 @@
-//! The address of a server or a folder it shares as a person types it,
-//! such as `smb://nas` or `smb://nas/media/Films`.
+//! The address of a server or a folder on it as a person types it, such as
+//! `smb://nas`, `smb://nas/media/Films` or `sftp://me@pi/srv`.
 //!
 //! An address is a URI, so `%` followed by two hex digits is the byte they
 //! name; any other character stands for itself, spaces included, because
@@ -10,11 +10,14 @@ use std::fmt::Write as _;
 use std::os::unix::ffi::OsStringExt as _;
 use std::path::PathBuf;
 
-const SCHEME: &str = "smb";
+const SMB_PORT: u16 = 445;
+const SFTP_PORT: u16 = 22;
 const AFTER_SCHEME: &str = "://";
 const SEPARATOR: char = '/';
 const AFTER_USER: char = '@';
 const BEFORE_PORT: char = ':';
+/// `ssh` would take a name that starts with it as an option.
+const NOT_A_NAME: char = '-';
 const BEFORE_LITERAL: char = '[';
 const AFTER_LITERAL: char = ']';
 const ESCAPE: u8 = b'%';
@@ -27,26 +30,40 @@ const ENDS_A_PART: [char; 4] = [SEPARATOR, AFTER_USER, BEFORE_PORT, '%'];
 /// The most bytes an address may take, so a stored one stays a short line.
 pub const MAX_ADDRESS: usize = 4096;
 
-/// A folder a server shares over SMB, by name.
+/// How a server is spoken to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Scheme {
+    /// It shares folders by name.
+    Smb,
+    /// It opens all its files to whoever logs in over SSH.
+    Sftp,
+}
+
+/// A folder a server shares: over SMB by name, over SFTP all its files.
 ///
-/// Servers and shares have no upper or lower case, so both are kept in
-/// lower case and two that name the same share are equal.
+/// Over SMB servers and shares have no upper or lower case, so both are
+/// kept in lower case and two that name the same share are equal. An SFTP
+/// server is kept as typed, because it may be a name from the user's SSH
+/// settings.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Share {
+    pub scheme: Scheme,
     pub server: String,
-    /// The port, when it isn't SMB's own.
+    /// The port, when it isn't the scheme's own.
     pub port: Option<u16>,
+    /// Empty over SFTP.
     pub name: String,
     /// Who to connect as, never with a password; `None` leaves it to whoever is asked. A user in
     /// a domain is `domain;user`.
     pub user: Option<String>,
 }
 
-/// A server that shares folders over SMB.
+/// A server.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Server {
+    pub scheme: Scheme,
     pub name: String,
-    /// The port, when it isn't SMB's own.
+    /// The port, when it isn't the scheme's own.
     pub port: Option<u16>,
     /// As [`Share::user`].
     pub user: Option<String>,
@@ -56,7 +73,7 @@ pub struct Server {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Target {
     Share(Share),
-    /// A server, for the list of what it shares.
+    /// An SMB server, for the list of what it shares.
     Server(Server),
 }
 
@@ -72,35 +89,63 @@ pub struct Address {
 /// Why typed text isn't the address of a server or a share.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotAnAddress {
-    /// It isn't an `smb://` address at all.
+    /// It isn't an `smb://` or `sftp://` address at all.
     OtherText,
-    /// It is an `smb://` address that can't be read.
+    /// It is such an address and can't be read.
     Unreadable,
 }
 
+impl Scheme {
+    const ALL: [Self; 2] = [Self::Smb, Self::Sftp];
+
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Smb => "smb",
+            Self::Sftp => "sftp",
+        }
+    }
+
+    /// The port it uses when an address names none.
+    pub const fn port(self) -> u16 {
+        match self {
+            Self::Smb => SMB_PORT,
+            Self::Sftp => SFTP_PORT,
+        }
+    }
+}
+
 impl Share {
+    /// A share over SMB.
     pub fn new(server: &str, port: Option<u16>, name: &str, user: Option<&str>) -> Self {
-        Self {
-            server: server.to_lowercase(),
-            port,
-            name: name.to_lowercase(),
-            user: user.filter(|user| !user.is_empty()).map(str::to_owned),
+        Server::new(Scheme::Smb, server, port, user).share(name)
+    }
+
+    /// What a person calls it: its name, or the server's over SFTP.
+    pub fn label(&self) -> &str {
+        match self.scheme {
+            Scheme::Smb => &self.name,
+            Scheme::Sftp => &self.server,
         }
     }
 
     /// Whether both are the same shared folder, whoever connects to it.
+    /// Over SFTP each user sees the server in their own way, so there it is
+    /// the same user too.
     pub fn same_folder(&self, other: &Self) -> bool {
-        self.same_server(other) && self.name == other.name
+        self.same_server(other)
+            && self.name == other.name
+            && (self.scheme == Scheme::Smb || self.user == other.user)
     }
 
     /// Whether both are on the same server.
     pub fn same_server(&self, other: &Self) -> bool {
-        self.server == other.server && self.port == other.port
+        self.on().same_server(&other.on())
     }
 
     /// The server it is on, for the same user.
     pub fn on(&self) -> Server {
         Server {
+            scheme: self.scheme,
             name: self.server.clone(),
             port: self.port,
             user: self.user.clone(),
@@ -110,26 +155,50 @@ impl Share {
     /// The share's address, which [`read`] reads back as it.
     pub fn address(&self) -> String {
         let mut address = self.on().address();
-        address.push(SEPARATOR);
-        address.push_str(&escaped(&self.name));
+        if self.scheme == Scheme::Smb {
+            address.push(SEPARATOR);
+            address.push_str(&escaped(&self.name));
+        }
         address
     }
 }
 
 impl Server {
-    /// Whether both are the same server, whoever connects to it.
-    pub fn same_server(&self, other: &Self) -> bool {
-        self.name == other.name && self.port == other.port
+    pub fn new(scheme: Scheme, name: &str, port: Option<u16>, user: Option<&str>) -> Self {
+        Self {
+            scheme,
+            name: match scheme {
+                Scheme::Smb => name.to_lowercase(),
+                Scheme::Sftp => name.to_owned(),
+            },
+            port: port.filter(|port| *port != scheme.port()),
+            user: user.filter(|user| !user.is_empty()).map(str::to_owned),
+        }
     }
 
-    /// The share it calls `name`, for the same user.
+    /// Whether both are the same server, whoever connects to it.
+    pub fn same_server(&self, other: &Self) -> bool {
+        self.scheme == other.scheme && self.name == other.name && self.port == other.port
+    }
+
+    /// The share it calls `name`, for the same user; over SFTP all its
+    /// files, whatever the name.
     pub fn share(&self, name: &str) -> Share {
-        Share::new(&self.name, self.port, name, self.user.as_deref())
+        Share {
+            scheme: self.scheme,
+            server: self.name.clone(),
+            port: self.port,
+            name: match self.scheme {
+                Scheme::Smb => name.to_lowercase(),
+                Scheme::Sftp => String::new(),
+            },
+            user: self.user.clone(),
+        }
     }
 
     /// The server's address, which [`read`] reads back as it.
     pub fn address(&self) -> String {
-        let mut address = format!("{SCHEME}{AFTER_SCHEME}");
+        let mut address = format!("{}{AFTER_SCHEME}", self.scheme.word());
         if let Some(user) = &self.user {
             address.push_str(&escaped(user));
             address.push(AFTER_USER);
@@ -169,9 +238,10 @@ pub fn read(text: &str) -> Result<Address, NotAnAddress> {
     let (scheme, rest) = text
         .split_once(AFTER_SCHEME)
         .ok_or(NotAnAddress::OtherText)?;
-    if !scheme.eq_ignore_ascii_case(SCHEME) {
-        return Err(NotAnAddress::OtherText);
-    }
+    let scheme = Scheme::ALL
+        .into_iter()
+        .find(|known| scheme.eq_ignore_ascii_case(known.word()))
+        .ok_or(NotAnAddress::OtherText)?;
     if text.len() > MAX_ADDRESS {
         return Err(NotAnAddress::Unreadable);
     }
@@ -183,11 +253,13 @@ pub fn read(text: &str) -> Result<Address, NotAnAddress> {
         folders.push(folder(part).ok_or(NotAnAddress::Unreadable)?);
     }
     let mut folders = folders.into_iter();
-    let server = Server {
-        name: server.to_lowercase(),
-        port,
-        user: user.filter(|user| !user.is_empty()),
-    };
+    let server = Server::new(scheme, &server, port, user.as_deref());
+    if scheme == Scheme::Sftp {
+        return Ok(Address {
+            to: Target::Share(server.share("")),
+            inside: folders.collect(),
+        });
+    }
     let to = match folders.next() {
         Some(share) => Target::Share(server.share(share.to_str().ok_or(NotAnAddress::Unreadable)?)),
         None => Target::Server(server),
@@ -220,7 +292,9 @@ fn host(text: &str) -> Option<Host> {
         Some(port) => Some(port.parse().ok()?),
         None => None,
     };
-    let readable = !server.is_empty() && !server.contains(char::is_whitespace);
+    let readable = !server.is_empty()
+        && !server.starts_with(NOT_A_NAME)
+        && !server.contains(char::is_whitespace);
     readable.then(|| (user, server.to_owned(), port))
 }
 

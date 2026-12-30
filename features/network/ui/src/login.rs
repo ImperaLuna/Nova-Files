@@ -7,6 +7,7 @@ use crate::{NetworkPart, Showing};
 
 const NAME: &str = "Name";
 const PASSWORD: &str = "Password";
+const NOTHING: &str = "";
 
 pub struct Card {
     pub asked: LoginAsked,
@@ -24,6 +25,7 @@ impl Card {
         (again, before): (bool, Option<Self>),
         cx: &mut Context<NetworkPart>,
     ) -> Self {
+        let one_thing = asked.question.is_some();
         let typed = before
             .as_ref()
             .map(|before| before.name.read(cx).text().to_owned());
@@ -33,7 +35,8 @@ impl Card {
             field.set_text(&start, cx);
             field
         });
-        let password = cx.new(|cx| TextField::new(cx).with_placeholder(PASSWORD).hiding());
+        let hint = if one_thing { NOTHING } else { PASSWORD };
+        let password = cx.new(|cx| TextField::new(cx).with_placeholder(hint).hiding());
         let events = vec![
             cx.subscribe(&name, |part, _, event, cx| match event {
                 TextFieldEvent::Submitted => part.focus_password(cx),
@@ -89,6 +92,17 @@ impl NetworkPart {
         }
     }
 
+    pub(crate) fn trust(&mut self, cx: &mut Context<Self>) {
+        let Some(Showing::Connecting(connecting)) = &mut self.showing else {
+            return;
+        };
+        if connecting.key.take().is_some() {
+            let id = connecting.id;
+            self.send(Command::Trust(id));
+            cx.notify();
+        }
+    }
+
     pub(crate) fn give_login(&mut self, cx: &mut Context<Self>) {
         let Some(Showing::Connecting(connecting)) = &mut self.showing else {
             return;
@@ -99,7 +113,8 @@ impl NetworkPart {
         };
         let password = card.password.read(cx).text().to_owned();
         let name = card.name.read(cx).text().trim().to_owned();
-        if password.is_empty() || name.is_empty() {
+        let needs_name = card.asked.question.is_none();
+        if password.is_empty() || (needs_name && name.is_empty()) {
             let field = card.first_empty(cx);
             self.host.nav.update(cx, |nav, cx| nav.focus(field, cx));
             return;

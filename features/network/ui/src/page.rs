@@ -66,7 +66,7 @@ impl NetworkPart {
             return true;
         }
         let shown = ShownShare {
-            folder: self.folder_of(&share).map(Path::to_path_buf),
+            connected: self.connected_as(&share).cloned(),
             share,
             kept: false,
         };

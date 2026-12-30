@@ -5,12 +5,14 @@ use std::time::Duration;
 
 use nova_files_network_api::Server;
 
-const SMB_PORT: u16 = 445;
 const TIMEOUT: Duration = Duration::from_secs(5);
 const THREAD: &str = "nova-files-dbus-reach";
 
 pub fn answers(server: &Server) -> bool {
-    let (server, port) = (server.name.clone(), server.port.unwrap_or(SMB_PORT));
+    let (server, port) = (
+        server.name.clone(),
+        server.port.unwrap_or_else(|| server.scheme.port()),
+    );
     let (sender, answered) = mpsc::channel();
     let spawned = thread::Builder::new()
         .name(THREAD.to_owned())
@@ -29,14 +31,12 @@ pub fn answers(server: &Server) -> bool {
 mod tests {
     use std::net::TcpListener;
 
+    use nova_files_network_api::Scheme;
+
     use super::*;
 
     fn at(server: &str, port: u16) -> Server {
-        Server {
-            name: server.to_owned(),
-            port: Some(port),
-            user: None,
-        }
+        Server::new(Scheme::Smb, server, Some(port), None)
     }
 
     #[test]

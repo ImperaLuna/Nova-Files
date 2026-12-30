@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::mem;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::Duration;
@@ -9,8 +9,8 @@ use std::time::Duration;
 use nova_files_api::{ClientGone, ClientId, JobId, Operation};
 use nova_files_disk::timed;
 use nova_files_network_api::{
-    AskLogin, ConnectId, Connected, Event, Login, LoginAnswer, LoginAsked, NetworkFailure,
-    NetworkList, NetworkService, Opened, Server, Share, Target,
+    Answer, Ask, Asked, ConnectId, Connected, Event, Login, LoginAsked, NetworkFailure,
+    NetworkList, NetworkService, Opened, Scheme, Server, Share, Target,
 };
 
 use crate::attempt::{Asking, Attempt, Events, Next, Tried};
@@ -30,6 +30,8 @@ pub struct Shared {
     pub service: Option<Arc<dyn NetworkService>>,
     following: bool,
     connected: Vec<Connected>,
+    disconnecting: Vec<Share>,
+    lost: Vec<Share>,
     kept: Kept,
     listeners: BTreeMap<ClientId, Events>,
     logins: Vec<(Server, Login)>,
@@ -43,6 +45,8 @@ impl Store {
                 service: None,
                 following: false,
                 connected: Vec::new(),
+                disconnecting: Vec::new(),
+                lost: Vec::new(),
                 kept: Kept::open(state_home),
                 listeners: BTreeMap::new(),
                 logins: Vec::new(),
@@ -92,9 +96,9 @@ impl Store {
         let service = {
             let mut shared = lock(&self.shared);
             if let Target::Share(share) = to
-                && let Some(folder) = shared.folder_of(share)
+                && let Some(connected) = shared.connected(share)
             {
-                return answer(events, id, Ok(Opened::Folder(folder)));
+                return answer(events, id, Ok(Opened::Share(connected)));
             }
             let Some(service) = shared.service.clone() else {
                 return answer(events, id, Err(NetworkFailure::NoService));
@@ -123,9 +127,9 @@ impl Store {
         }
     }
 
-    pub fn login(&self, asking: Asking, login: &Login) {
+    pub fn answer(&self, asking: Asking, answer: &Answer) {
         for attempt in &mut lock(&self.shared).attempts {
-            attempt.answer(asking, login);
+            attempt.answer(asking, answer);
         }
     }
 
@@ -137,8 +141,8 @@ impl Store {
 
     pub fn copies_in(&self, share: &Share, running: &[(JobId, Operation)]) -> Copies {
         let mut copies = Copies::default();
-        let folder = lock(&self.shared).folder_of(share);
-        if let Some(folder) = folder {
+        let connected = lock(&self.shared).connected(share);
+        if let Some(Connected { folder, .. }) = connected {
             for (job, operation) in running {
                 let items = items_in(operation, &folder);
                 if items > 0 {
@@ -155,11 +159,18 @@ impl Store {
             let result = Err(NetworkFailure::NoService);
             return events.deliver(Event::Disconnected { share, result });
         };
+        lock(&self.shared).disconnecting.push(share.clone());
+        let shared = Arc::downgrade(&self.shared);
         let (answers, asked) = (Arc::clone(events), share.clone());
         let spawned = thread::Builder::new()
             .name(DISCONNECT_THREAD.to_owned())
             .spawn(move || {
                 let result = service.disconnect(&asked);
+                if result.is_err()
+                    && let Some(shared) = shared.upgrade()
+                {
+                    lock(&shared).still_connected(&asked);
+                }
                 answers
                     .deliver(Event::Disconnected {
                         share: asked,
@@ -170,6 +181,7 @@ impl Store {
         match spawned {
             Ok(_) => Ok(()),
             Err(error) => {
+                lock(&self.shared).still_connected(&share);
                 let result = Err(NetworkFailure::Failed(error.to_string()));
                 events.deliver(Event::Disconnected { share, result })
             }
@@ -189,7 +201,7 @@ impl Store {
     }
 
     pub fn check(&self, events: &Events, share: Share) -> Result<(), ClientGone> {
-        let Some(folder) = lock(&self.shared).folder_of(&share) else {
+        let Some(Connected { start, .. }) = lock(&self.shared).connected(&share) else {
             let answers = false;
             return events.deliver(Event::Checked { share, answers });
         };
@@ -197,7 +209,7 @@ impl Store {
         let spawned = thread::Builder::new()
             .name(CHECK_THREAD.to_owned())
             .spawn(move || {
-                let read = move || fs::read_dir(folder).is_ok();
+                let read = move || fs::read_dir(start).is_ok();
                 let answers = timed::within(CHECK_TIMEOUT, CHECK_THREAD, read) == Some(true);
                 told.deliver(Event::Checked {
                     share: asked,
@@ -237,24 +249,52 @@ impl Shared {
         Some(self.attempts.remove(at))
     }
 
+    fn still_connected(&mut self, share: &Share) {
+        self.disconnecting
+            .retain(|disconnecting| !disconnecting.same_folder(share));
+    }
+
+    fn note_lost(&mut self, before: &[Connected]) {
+        let gone = |share: &Share| self.connected(share).is_none();
+        let asked = |share: &Share| {
+            self.disconnecting
+                .iter()
+                .any(|disconnecting| disconnecting.same_folder(share))
+        };
+        let lost = before
+            .iter()
+            .map(|connected| &connected.share)
+            .filter(|share| share.scheme == Scheme::Sftp && gone(share) && !asked(share))
+            .cloned()
+            .collect();
+        self.disconnecting = mem::take(&mut self.disconnecting)
+            .into_iter()
+            .filter(|share| self.connected(share).is_some())
+            .filter(|share| before.iter().any(|was| was.share.same_folder(share)))
+            .collect();
+        self.lost = lost;
+    }
+
     fn list(&self) -> Arc<NetworkList> {
         Arc::new(NetworkList {
             connected: self.connected.clone(),
             kept: self.kept.shares().to_vec(),
+            lost: self.lost.clone(),
         })
     }
 
     fn tell(&mut self) {
         let list = self.list();
+        self.lost.clear();
         self.listeners
             .retain(|_, events| events.deliver(Event::Network(Arc::clone(&list))).is_ok());
     }
 
-    fn folder_of(&self, share: &Share) -> Option<PathBuf> {
+    fn connected(&self, share: &Share) -> Option<Connected> {
         self.connected
             .iter()
             .find(|connected| connected.share.same_folder(share))
-            .map(|connected| connected.folder.clone())
+            .cloned()
     }
 
     pub fn login_for(&self, server: &Server) -> Option<Login> {
@@ -265,6 +305,9 @@ impl Shared {
     }
 
     fn know(&mut self, server: Server, login: Login) {
+        if server.scheme == Scheme::Sftp {
+            return;
+        }
         self.logins.retain(|(known, _)| !known.same_server(&server));
         self.logins.push((server, login));
     }
@@ -298,9 +341,9 @@ impl Connecting {
         loop {
             let tried = Arc::new(Mutex::new(Tried::default()));
             let (asker, trying) = (Arc::clone(&this), Arc::clone(&tried));
-            let ask: AskLogin = Arc::new(move |asked| asker.login(&asked, &trying));
+            let ask: Ask = Arc::new(move |asked| asker.answer(&asked, &trying));
             let result = match &this.to {
-                Target::Share(share) => service.connect(share, ask).map(Opened::Folder),
+                Target::Share(share) => service.connect(share, ask).map(Opened::Share),
                 Target::Server(server) => service.shares(server, ask).map(|_| Opened::Shares),
             };
             let typed = lock(&tried).typed.take();
@@ -357,41 +400,58 @@ impl Connecting {
         }
     }
 
-    fn login(&self, asked: &LoginAsked, tried: &Mutex<Tried>) -> LoginAnswer {
-        let Some(shared) = self.shared.upgrade() else {
-            return LoginAnswer::GiveUp;
-        };
-        let known = lock(&shared).login_for(&self.to.server());
-        let next = lock(tried).next(asked, known.as_ref());
-        drop(shared);
-        match next {
-            Next::Guest => LoginAnswer::Guest,
-            Next::Known(login) => LoginAnswer::Login(Login {
-                remember: false,
-                ..login
-            }),
-            Next::Ask { again } => self.ask(asked, again).map_or(LoginAnswer::GiveUp, |login| {
-                lock(tried).typed = Some(login.clone());
-                LoginAnswer::Login(login)
+    fn answer(&self, asked: &Asked, tried: &Mutex<Tried>) -> Answer {
+        match asked {
+            Asked::Login(asked) => self.login(asked, tried),
+            Asked::Key { fingerprint } => self.ask(&|id| Event::KeyUnknown {
+                id,
+                fingerprint: fingerprint.clone(),
             }),
         }
     }
 
-    fn ask(&self, asked: &LoginAsked, again: bool) -> Option<Login> {
+    fn login(&self, asked: &LoginAsked, tried: &Mutex<Tried>) -> Answer {
+        let Some(shared) = self.shared.upgrade() else {
+            return Answer::GiveUp;
+        };
+        let known = lock(&shared).login_for(&self.to.server());
+        let next = lock(tried).next(asked, known.as_ref());
+        drop(shared);
+        let again = match next {
+            Next::Guest => return Answer::Guest,
+            Next::Known(login) => {
+                return Answer::Login(Login {
+                    remember: false,
+                    ..login
+                });
+            }
+            Next::Ask { again } => again,
+        };
+        let answer = self.ask(&|id| Event::LoginNeeded {
+            id,
+            asked: asked.clone(),
+            again,
+        });
+        if let Answer::Login(login) = &answer {
+            lock(tried).typed = Some(login.clone());
+        }
+        answer
+    }
+
+    fn ask(&self, needed: &dyn Fn(ConnectId) -> Event) -> Answer {
+        self.asked(needed).unwrap_or(Answer::GiveUp)
+    }
+
+    fn asked(&self, needed: &dyn Fn(ConnectId) -> Event) -> Option<Answer> {
         loop {
             let shared = self.shared.upgrade()?;
             let (asking, events, answered) = lock(&shared).attempt(&self.to)?.ask()?;
             drop(shared);
-            let needed = Event::LoginNeeded {
-                id: asking.1,
-                asked: asked.clone(),
-                again,
-            };
-            if events.deliver(needed).is_err() {
+            if events.deliver(needed(asking.1)).is_err() {
                 self.lose(asking);
             }
-            if let Ok(login) = answered.recv() {
-                return Some(login);
+            if let Ok(answer) = answered.recv() {
+                return Some(answer);
             }
         }
     }
@@ -419,6 +479,7 @@ fn seen(shared: &Weak<Mutex<Shared>>, connected: Vec<Connected>) {
     }
     let before = mem::replace(&mut shared.connected, connected);
     shared.forget_logins_left(&before);
+    shared.note_lost(&before);
     shared.tell();
 }
 

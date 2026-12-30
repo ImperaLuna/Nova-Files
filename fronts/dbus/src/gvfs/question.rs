@@ -3,15 +3,14 @@
     reason = "zbus reads every argument of a method, used or not"
 )]
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use futures::channel::oneshot;
-use nova_files_network_api::{AskLogin, LoginAnswer, LoginAsked, Server};
+use nova_files_network_api::{Answer, Ask, Asked, LoginAsked, NetworkFailure, Scheme, Server};
 use zbus::interface;
 
-use super::reach;
+use super::{host_key, reach};
 
 pub const PATH: &str = "/io/github/ImperaLuna/NovaFiles/NetworkLogin";
 const THREAD: &str = "nova-files-dbus-login";
@@ -25,6 +24,14 @@ const ANONYMOUS_SUPPORTED: u32 = 1 << 4;
 const SAVE_NEVER: u32 = 0;
 const SAVE_PERMANENTLY: u32 = 2;
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Stop {
+    Failed(NetworkFailure),
+    KeySaved,
+}
+
+pub type Stopped = Arc<Mutex<Option<Stop>>>;
+
 pub struct Questions {
     asker: Asker,
 }
@@ -32,17 +39,17 @@ pub struct Questions {
 #[derive(Clone)]
 struct Asker {
     server: Server,
-    ask: AskLogin,
-    unreachable: Arc<AtomicBool>,
+    ask: Ask,
+    stopped: Stopped,
 }
 
 impl Questions {
-    pub const fn new(server: Server, ask: AskLogin, unreachable: Arc<AtomicBool>) -> Self {
+    pub const fn new(server: Server, ask: Ask, stopped: Stopped) -> Self {
         Self {
             asker: Asker {
                 server,
                 ask,
-                unreachable,
+                stopped,
             },
         }
     }
@@ -51,35 +58,40 @@ impl Questions {
 type PasswordReply = (bool, bool, String, String, String, bool, u32);
 type ChoiceReply = (bool, bool, u32);
 
+// GVfs offers going on first and giving up second.
+// https://gitlab.gnome.org/GNOME/gvfs/-/blob/1.62.0/daemon/gvfsbackendsftp.c
+const YES: ChoiceReply = (true, false, 0);
+const NO: ChoiceReply = (true, true, 1);
+const FINGERPRINT: &str = "SHA256:";
+const NOT_READ: &str = "???";
+
 #[interface(name = "org.gtk.vfs.MountOperation")]
 impl Questions {
     async fn ask_password(
         &self,
-        _message: String,
+        message: String,
         user: String,
         _domain: String,
         flags: u32,
     ) -> PasswordReply {
+        let picks_name = flags & NEED_USERNAME != 0;
+        let asks_one_thing = self.asker.server.scheme == Scheme::Sftp && !picks_name;
         let asked = LoginAsked {
+            question: asks_one_thing.then(|| last_line(&message)),
             name: user,
-            picks_name: flags & NEED_USERNAME != 0,
+            picks_name,
             can_remember: flags & SAVING_SUPPORTED != 0,
             guest: flags & ANONYMOUS_SUPPORTED != 0,
         };
         let person = self.asker.clone();
-        let (sender, answer) = oneshot::channel();
-        let spawned = thread::Builder::new()
-            .name(THREAD.to_owned())
-            .spawn(move || sender.send(person.answer(asked)).ok());
-        if spawned.is_err() {
-            return reply(LoginAnswer::GiveUp);
-        }
-        reply(answer.await.unwrap_or(LoginAnswer::GiveUp))
+        let answer = on_a_thread(move || person.answer(asked)).await;
+        reply(answer.unwrap_or(Answer::GiveUp))
     }
 
-    #[expect(clippy::unused_self, reason = "a D-Bus method takes its object")]
-    fn ask_question(&self, _message: String, _choices: Vec<String>) -> ChoiceReply {
-        (true, true, 0)
+    async fn ask_question(&self, message: String, _choices: Vec<String>) -> ChoiceReply {
+        let person = self.asker.clone();
+        let answer = on_a_thread(move || person.trusts(&message)).await;
+        if answer == Some(true) { YES } else { NO }
     }
 
     #[expect(clippy::unused_self, reason = "a D-Bus method takes its object")]
@@ -100,21 +112,77 @@ impl Questions {
 }
 
 impl Asker {
-    fn answer(&self, asked: LoginAsked) -> LoginAnswer {
-        // GVfs asks for the login before it looks for the server.
+    fn answer(&self, asked: LoginAsked) -> Answer {
+        // GVfs asks for an SMB login before it looks for the server.
         // https://gitlab.gnome.org/GNOME/gvfs/-/blob/1.62.0/daemon/gvfsbackendsmb.c
-        if !asked.guest && !reach::answers(&self.server) {
-            self.unreachable.store(true, Ordering::SeqCst);
-            return LoginAnswer::GiveUp;
+        let blind = self.server.scheme == Scheme::Smb && !asked.guest;
+        if blind && !reach::answers(&self.server) {
+            self.stop(Stop::Failed(NetworkFailure::Unreachable));
+            return Answer::GiveUp;
         }
-        (self.ask)(asked)
+        (self.ask)(Asked::Login(asked))
+    }
+
+    fn trusts(&self, message: &str) -> bool {
+        let (shown, new) = if let Some(shown) = fingerprint(message) {
+            (shown, None)
+        } else if !message.contains(NOT_READ) {
+            self.stop(Stop::Failed(NetworkFailure::KeyChanged));
+            return false;
+        } else if let Some(key) = host_key::read(&self.server) {
+            (key.fingerprint.clone(), Some(key))
+        } else {
+            let words = "the server's key can't be read".to_owned();
+            self.stop(Stop::Failed(NetworkFailure::Failed(words)));
+            return false;
+        };
+        if (self.ask)(Asked::Key { fingerprint: shown }) != Answer::Trust {
+            self.stop(Stop::Failed(NetworkFailure::Cancelled));
+            return false;
+        }
+        let Some(key) = new else {
+            return true;
+        };
+        self.stop(match key.save() {
+            Ok(()) => Stop::KeySaved,
+            Err(error) => Stop::Failed(NetworkFailure::Failed(error.to_string())),
+        });
+        false
+    }
+
+    fn stop(&self, why: Stop) {
+        *self.stopped.lock().unwrap_or_else(PoisonError::into_inner) = Some(why);
     }
 }
 
-fn reply(answer: LoginAnswer) -> PasswordReply {
+async fn on_a_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (sender, done) = oneshot::channel();
+    thread::Builder::new()
+        .name(THREAD.to_owned())
+        .spawn(move || sender.send(work()).ok())
+        .ok()?;
+    done.await.ok()
+}
+
+fn last_line(message: &str) -> String {
+    let line = message.lines().rev().find(|line| !line.trim().is_empty());
+    let line = line.unwrap_or_default().trim();
+    line.strip_suffix(':').unwrap_or(line).to_owned()
+}
+
+pub fn fingerprint(message: &str) -> Option<String> {
+    let (_, after) = message.split_once(FINGERPRINT)?;
+    let hash: String = after
+        .chars()
+        .take_while(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '+' | '/' | '='))
+        .collect();
+    (!hash.is_empty()).then(|| format!("{FINGERPRINT}{hash}"))
+}
+
+fn reply(answer: Answer) -> PasswordReply {
     let nothing = String::new;
     match answer {
-        LoginAnswer::GiveUp => (
+        Answer::GiveUp | Answer::Trust => (
             true,
             true,
             nothing(),
@@ -123,7 +191,7 @@ fn reply(answer: LoginAnswer) -> PasswordReply {
             false,
             SAVE_NEVER,
         ),
-        LoginAnswer::Guest => (
+        Answer::Guest => (
             true,
             false,
             nothing(),
@@ -132,7 +200,7 @@ fn reply(answer: LoginAnswer) -> PasswordReply {
             true,
             SAVE_NEVER,
         ),
-        LoginAnswer::Login(login) => {
+        Answer::Login(login) => {
             let (domain, name) = login
                 .name
                 .split_once(DOMAIN_END)
@@ -155,8 +223,8 @@ mod tests {
 
     use super::*;
 
-    fn login(name: &str, remember: bool) -> LoginAnswer {
-        LoginAnswer::Login(Login {
+    fn login(name: &str, remember: bool) -> Answer {
+        Answer::Login(Login {
             name: name.to_owned(),
             password: Password("pw".to_owned()),
             remember,
@@ -178,10 +246,25 @@ mod tests {
 
     #[test]
     fn a_guest_and_giving_up_send_no_password() {
-        let (handled, aborted, password, _, _, guest, _) = reply(LoginAnswer::Guest);
+        let (handled, aborted, password, _, _, guest, _) = reply(Answer::Guest);
         assert_eq!((handled, aborted, guest), (true, false, true));
         assert_eq!(password, "");
-        let (handled, aborted, ..) = reply(LoginAnswer::GiveUp);
+        let (handled, aborted, ..) = reply(Answer::GiveUp);
         assert_eq!((handled, aborted), (true, true));
+    }
+
+    #[test]
+    fn a_key_s_fingerprint_and_a_question_are_read_from_gvfs_s_words() {
+        let words = "Identity Verification Failed\nVerifying the identity of “pi” failed.\n\n\
+                     The identity sent by the remote computer is “SHA256:q7Vd0+/k=”. If you want";
+        assert_eq!(fingerprint(words).as_deref(), Some("SHA256:q7Vd0+/k="));
+        let differs = "The host key for “pi” differs from the key for the IP address “10.0.0.7”";
+        assert_eq!(fingerprint(differs), None);
+        assert_eq!(fingerprint("“SHA256:”"), None);
+        assert_eq!(
+            last_line("Authentication Required\nEnter passphrase for “me” on “pi”:"),
+            "Enter passphrase for “me” on “pi”"
+        );
+        assert_eq!(last_line(""), "");
     }
 }

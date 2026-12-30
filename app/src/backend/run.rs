@@ -218,7 +218,11 @@ fn network(
             Ok(())
         }
         network_api::Command::Login { id, login } => {
-            network.login((client, id), &login);
+            network.answer((client, id), &network_api::Answer::Login(login));
+            Ok(())
+        }
+        network_api::Command::Trust(id) => {
+            network.answer((client, id), &network_api::Answer::Trust);
             Ok(())
         }
         network_api::Command::Cancel(id) => {

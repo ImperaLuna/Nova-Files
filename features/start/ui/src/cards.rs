@@ -67,8 +67,7 @@ impl StartPart {
             Some(root) if root.at == folder => (
                 root.label.to_string(),
                 root.within
-                    .map(|(server, _)| server.to_string())
-                    .unwrap_or_default(),
+                    .map_or(root.address, |(server, _)| server.to_string()),
             ),
             Some(root) => {
                 let parent = folder.parent().unwrap_or(folder);

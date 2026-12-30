@@ -2,7 +2,7 @@ use std::io::ErrorKind;
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
-use nova_files_network_api::{AskLogin, NetworkFailure, Server, Target};
+use nova_files_network_api::{Ask, NetworkFailure, Server, Target};
 use zbus::blocking::Proxy;
 use zbus::interface;
 use zbus::zvariant::{OwnedValue, Value};
@@ -62,7 +62,7 @@ fn share_named(info: &Info) -> Option<String> {
     String::from_utf8(text_bytes(&name).to_vec()).ok()
 }
 
-pub fn list(bus: &Bus, server: &Server, ask: AskLogin) -> Result<Vec<String>, NetworkFailure> {
+pub fn list(bus: &Bus, server: &Server, ask: Ask) -> Result<Vec<String>, NetworkFailure> {
     let to = Target::Server(server.clone());
     if let Some(mounted) = mount::find(bus, &to)? {
         let names = names(bus, &mounted, &to)?;

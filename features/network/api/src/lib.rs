@@ -13,15 +13,13 @@
 pub mod address;
 mod service;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use nova_files_api::{ListingId, Order};
 
-pub use address::{Address, NotAnAddress, Server, Share, Target};
+pub use address::{Address, NotAnAddress, Scheme, Server, Share, Target};
 pub use service::{
-    AskLogin, Connected, Login, LoginAnswer, LoginAsked, NetworkFailure, NetworkOffer,
-    NetworkService,
+    Answer, Ask, Asked, Connected, Login, LoginAsked, NetworkFailure, NetworkOffer, NetworkService,
 };
 
 /// The most shares that can be kept; one past it isn't.
@@ -40,6 +38,10 @@ pub struct NetworkList {
     pub connected: Vec<Connected>,
     /// The ones to show even while they aren't connected, oldest first.
     pub kept: Vec<Share>,
+    /// The SFTP ones that were connected in the list before this one and
+    /// ended without [`Command::Disconnect`], as they do when the server
+    /// goes away.
+    pub lost: Vec<Share>,
 }
 
 /// A request from a client about network folders.
@@ -64,6 +66,8 @@ pub enum Command {
     },
     /// The login [`Event::LoginNeeded`] `id` asked for.
     Login { id: ConnectId, login: Login },
+    /// The key [`Event::KeyUnknown`] `id` showed is the server's.
+    Trust(ConnectId),
     /// Give up on connect `id`.
     Cancel(ConnectId),
     /// Disconnect the share. The answer is [`Event::Disconnected`]: with
@@ -80,8 +84,8 @@ pub enum Command {
 /// What a [`Command::Connect`] opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opened {
-    /// The folder the share's files are in.
-    Folder(PathBuf),
+    /// The share is connected.
+    Share(Connected),
     /// The server lists its shares.
     Shares,
 }
@@ -99,6 +103,10 @@ pub enum Event {
         asked: LoginAsked,
         again: bool,
     },
+    /// Connect `id` reached a server for the first time, whose key has this
+    /// fingerprint. [`Command::Trust`] goes on and [`Command::Cancel`]
+    /// doesn't.
+    KeyUnknown { id: ConnectId, fingerprint: String },
     /// Connect `id` is done.
     Connected {
         id: ConnectId,

@@ -1,3 +1,4 @@
+mod host_key;
 mod mount;
 mod question;
 mod reach;
@@ -5,11 +6,10 @@ mod settle;
 mod shares;
 mod spec;
 
-use std::path::PathBuf;
 use std::thread;
 
 use futures::{FutureExt as _, Stream, StreamExt as _, stream};
-use nova_files_network_api::{AskLogin, Connected, NetworkFailure, NetworkService, Server, Share};
+use nova_files_network_api::{Ask, Connected, NetworkFailure, NetworkService, Server, Share};
 use zbus::fdo::DBusProxy;
 use zbus::message::Type;
 use zbus::names::BusName;
@@ -54,11 +54,11 @@ impl NetworkService for Gvfs {
         }
     }
 
-    fn connect(&self, share: &Share, ask: AskLogin) -> Result<PathBuf, NetworkFailure> {
+    fn connect(&self, share: &Share, ask: Ask) -> Result<Connected, NetworkFailure> {
         mount::connect(&self.bus, share, ask)
     }
 
-    fn shares(&self, server: &Server, ask: AskLogin) -> Result<Vec<String>, NetworkFailure> {
+    fn shares(&self, server: &Server, ask: Ask) -> Result<Vec<String>, NetworkFailure> {
         shares::list(&self.bus, server, ask)
     }
 

@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use nova_files_api::Password;
 use nova_files_dbus::{GVFS, GVFS_PATH, Gvfs};
 use nova_files_network_api::{
-    AskLogin, Connected, Login, LoginAnswer, LoginAsked, NetworkFailure, NetworkService as _,
+    Answer, Ask, Asked, Connected, Login, LoginAsked, NetworkFailure, NetworkService as _, Scheme,
     Server, Share,
 };
 use nova_files_test_folder::TestFolder;
@@ -77,6 +77,8 @@ enum Gio {
     #[zbus(error)]
     ZBus(zbus::Error),
     Code0(String),
+    Code14(String),
+    Code24(String),
     Code30(String),
 }
 
@@ -97,6 +99,9 @@ impl Tracker {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> Result<(), Gio> {
         assert_eq!(spec.0, b"/\0", "GVfs crashes on an empty prefix");
+        if text(&spec.1, "type") == "sftp" {
+            return self.mount_sftp(spec.1, source, connection).await;
+        }
         let is_share = spec.1.contains_key("share");
         let share = if is_share {
             text(&spec.1, "share")
@@ -226,6 +231,47 @@ fn mount(owner: &str, folder: &Path, items: Items) -> Mount {
     )
 }
 
+const PRINT: &str = "The identity sent by the remote computer is “SHA256:q7V/+0=”. If you";
+const CODE: &str = "Enter verification code for me on pi";
+
+impl Tracker {
+    async fn mount_sftp(
+        &self,
+        items: Items,
+        source: Source,
+        connection: &zbus::Connection,
+    ) -> Result<(), Gio> {
+        let host = text(&items, "host");
+        match host.as_str() {
+            "changed" => return Err(Gio::Code0("Host key verification failed".to_owned())),
+            "refused" => return Err(Gio::Code14("Permission denied".to_owned())),
+            "gone" => return Err(Gio::Code24("Timed out when logging in".to_owned())),
+            _ => {}
+        }
+        let person =
+            zbus::Proxy::new(connection, source.0, source.1, "org.gtk.vfs.MountOperation").await?;
+        let words = if host == "moved" {
+            "The host key for “pi” differs from the key for the IP address “10.0.0.7”"
+        } else {
+            PRINT
+        };
+        let choices = ["Log In Anyway", "Cancel Login"].as_slice();
+        let trusted: (bool, bool, u32) = person.call("AskQuestion", &(words, choices)).await?;
+        if trusted != (true, false, 0) {
+            return Err(Gio::Code0("Login dialog cancelled".to_owned()));
+        }
+        let asked = (format!("Authentication Required\n{CODE}:"), "me", "", 1_u32);
+        let reply: Reply = person.call("AskPassword", &asked).await?;
+        self.replies.lock().unwrap().push(reply);
+        let folder = self.folders.join(&host);
+        fs::create_dir_all(folder.join("home/me")).unwrap();
+        let mut mount = mount(connection.unique_name().unwrap(), &folder, items);
+        mount.11 = bytes("/home/me");
+        self.mounted.lock().unwrap().push(mount);
+        Ok(())
+    }
+}
+
 struct StandIn {
     tracker: Tracker,
     _connection: Connection,
@@ -264,19 +310,19 @@ impl StandIn {
     }
 }
 
-fn answering(answers: Vec<LoginAnswer>) -> (AskLogin, mpsc::Receiver<LoginAsked>) {
+fn answering(answers: Vec<Answer>) -> (Ask, mpsc::Receiver<Asked>) {
     let (sender, asked) = mpsc::channel();
     let answers = Mutex::new((answers.into_iter(), sender));
     let ask = Arc::new(move |question| {
         let mut answers = answers.lock().unwrap();
         answers.1.send(question).ok();
-        answers.0.next().unwrap_or(LoginAnswer::GiveUp)
+        answers.0.next().unwrap_or(Answer::GiveUp)
     });
     (ask, asked)
 }
 
-fn login(name: &str, password: &str, remember: bool) -> LoginAnswer {
-    LoginAnswer::Login(Login {
+fn login(name: &str, password: &str, remember: bool) -> Answer {
+    Answer::Login(Login {
         name: name.to_owned(),
         password: Password(password.to_owned()),
         remember,
@@ -288,6 +334,14 @@ fn share(server: &TcpListener, name: &str) -> Share {
     Share::new("127.0.0.1", Some(port), name, None)
 }
 
+fn connected(share: &Share, folder: PathBuf, start: &str) -> Connected {
+    Connected {
+        share: share.clone(),
+        start: folder.join(start),
+        folder,
+    }
+}
+
 fn server() -> TcpListener {
     TcpListener::bind(("127.0.0.1", 0)).unwrap()
 }
@@ -297,24 +351,25 @@ fn a_share_connects_with_the_login_its_server_takes() {
     let (bus, server) = (PrivateBus::start(), server());
     let gvfs = StandIn::start(&bus);
     let (ask, asked) = answering(vec![
-        LoginAnswer::Guest,
+        Answer::Guest,
         login("me", "wrong", false),
         login("WORK\\me", RIGHT, true),
     ]);
     let media = share(&server, "media");
     assert_eq!(
         Gvfs::new(bus.bus()).connect(&media, ask),
-        Ok(gvfs.folder("media"))
+        Ok(connected(&media, gvfs.folder("media"), ""))
     );
     let first = asked.try_recv().unwrap();
     assert_eq!(
         first,
-        LoginAsked {
+        Asked::Login(LoginAsked {
             name: "me".to_owned(),
             picks_name: true,
             can_remember: true,
             guest: true,
-        }
+            question: None,
+        })
     );
     let replies = gvfs.tracker.replies.lock().unwrap().clone();
     let guests: Vec<bool> = replies.iter().map(|reply| reply.5).collect();
@@ -372,10 +427,7 @@ fn shares_are_followed_as_they_come_and_go_and_other_mounts_are_left_out() {
     let media = share(&server, "media");
     let (ask, _) = answering(vec![login("me", RIGHT, false)]);
     service.connect(&media, ask).unwrap();
-    let connected = Connected {
-        share: media.clone(),
-        folder: gvfs.folder("media"),
-    };
+    let connected = connected(&media, gvfs.folder("media"), "");
     assert_eq!(next(), [connected]);
     assert_eq!(service.disconnect(&media), Ok(()));
     assert_eq!(next(), []);
@@ -388,11 +440,8 @@ fn a_server_lists_its_shares_and_logs_in_only_the_first_time() {
     const WORKGROUP: u32 = 5;
     let (bus, listens) = (PrivateBus::start(), server());
     let gvfs = StandIn::start(&bus);
-    let nas = Server {
-        name: "127.0.0.1".to_owned(),
-        port: Some(listens.local_addr().unwrap().port()),
-        user: None,
-    };
+    let port = listens.local_addr().unwrap().port();
+    let nas = Server::new(Scheme::Smb, "127.0.0.1", Some(port), None);
     *gvfs.tracker.shares.lock().unwrap() =
         vec![("media", SHARE), ("HOME", WORKGROUP), ("C$", SHARE)];
     let service = Gvfs::new(bus.bus());
@@ -416,4 +465,46 @@ fn a_server_lists_its_shares_and_logs_in_only_the_first_time() {
         service.shares(&nas, give_up()),
         Err(NetworkFailure::Unreachable)
     );
+}
+
+fn pi(name: &str) -> Share {
+    Server::new(Scheme::Sftp, name, None, None).share("")
+}
+
+#[test]
+fn an_sftp_server_opens_at_home_once_its_key_is_trusted_and_its_question_answered() {
+    let bus = PrivateBus::start();
+    let gvfs = StandIn::start(&bus);
+    let (ask, asked) = answering(vec![Answer::Trust, login("", "123456", false)]);
+    let share = pi("Pi");
+    assert_eq!(
+        Gvfs::new(bus.bus()).connect(&share, ask),
+        Ok(connected(&share, gvfs.folder("Pi"), "home/me"))
+    );
+    let fingerprint = "SHA256:q7V/+0=".to_owned();
+    assert_eq!(asked.try_recv(), Ok(Asked::Key { fingerprint }));
+    let Ok(Asked::Login(question)) = asked.try_recv() else {
+        panic!("no code asked")
+    };
+    assert_eq!(question.question.as_deref(), Some(CODE));
+    assert!(!question.can_remember && !question.guest);
+    assert_eq!(gvfs.tracker.replies.lock().unwrap()[0].2, "123456");
+}
+
+#[test]
+fn a_changed_key_is_refused_and_each_failure_is_told_apart() {
+    let bus = PrivateBus::start();
+    let _gvfs = StandIn::start(&bus);
+    let service = Gvfs::new(bus.bus());
+    for (host, failure) in [
+        ("changed", NetworkFailure::KeyChanged),
+        ("moved", NetworkFailure::KeyChanged),
+        ("refused", NetworkFailure::Refused),
+        ("gone", NetworkFailure::Unreachable),
+        ("pi", NetworkFailure::Cancelled),
+    ] {
+        let (ask, asked) = answering(Vec::new());
+        assert_eq!(service.connect(&pi(host), ask), Err(failure), "{host}");
+        assert_eq!(asked.try_recv().is_ok(), host == "pi", "{host}");
+    }
 }

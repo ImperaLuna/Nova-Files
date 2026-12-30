@@ -98,7 +98,7 @@ impl NetworkPart {
     }
 
     pub(crate) fn checked(&mut self, share: &Share, answers: bool, cx: &mut Context<Self>) {
-        if self.folder_of(share).is_none() {
+        if self.connected_as(share).is_none() {
             return;
         }
         if answers {
@@ -163,7 +163,9 @@ impl NetworkPart {
     }
 
     pub(crate) fn ask_about(&mut self, share: Share, cx: &mut Context<Self>) {
-        let wanted = self.folder_of(&share).map(Path::to_path_buf);
+        let wanted = self
+            .connected_as(&share)
+            .map(|connected| connected.start.clone());
         let gone = Showing::Gone {
             share,
             checking: false,

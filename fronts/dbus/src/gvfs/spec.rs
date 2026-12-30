@@ -3,13 +3,15 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt as _;
 use std::path::PathBuf;
 
-use nova_files_network_api::{Connected, Server, Target};
+use nova_files_network_api::{Connected, Scheme, Server, Share, Target};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 const KIND: &str = "type";
 const SMB_SHARE: &str = "smb-share";
 const SMB_SERVER: &str = "smb-server";
+const SFTP: &str = "sftp";
 const SERVER: &str = "server";
+const HOST: &str = "host";
 const SHARE: &str = "share";
 const PORT: &str = "port";
 const USER: &str = "user";
@@ -36,14 +38,19 @@ pub type Mount = (
     Vec<u8>,
 );
 
-pub fn connected((_, _, _, _, _, _, _, _, _, folder, spec, _): &Mount) -> Option<Connected> {
+pub fn connected((_, _, _, _, _, _, _, _, _, folder, spec, start): &Mount) -> Option<Connected> {
     let Some(Target::Share(share)) = target_of(&spec.1) else {
         return None;
     };
-    let folder = text_bytes(folder);
-    (!folder.is_empty()).then(|| Connected {
+    let path = |bytes: &[u8]| PathBuf::from(OsString::from_vec(text_bytes(bytes).to_vec()));
+    let folder = path(folder);
+    let start = path(start);
+    let start = folder.join(start.strip_prefix(TOP).unwrap_or(&start));
+    let start = start.components().collect();
+    (!folder.as_os_str().is_empty()).then_some(Connected {
         share,
-        folder: PathBuf::from(OsString::from_vec(folder.to_vec())),
+        folder,
+        start,
     })
 }
 
@@ -75,30 +82,35 @@ fn target_of(items: &Items) -> Option<Target> {
         (Some(domain), Some(user)) => Some(format!("{domain}{DOMAIN_END}{user}")),
         (_, user) => user,
     };
-    let server = Server {
-        name: item(SERVER)?.to_lowercase(),
-        port: item(PORT).and_then(|port| port.parse().ok()),
-        user: user.filter(|user| !user.is_empty()),
-    };
+    let port = item(PORT).and_then(|port| port.parse().ok());
+    let server = |scheme, name: &str| Server::new(scheme, name, port, user.as_deref());
     match kind.as_str() {
-        SMB_SHARE => Some(Target::Share(server.share(&item(SHARE)?))),
-        SMB_SERVER => Some(Target::Server(server)),
+        SMB_SHARE => {
+            let server = server(Scheme::Smb, &item(SERVER)?);
+            Some(Target::Share(server.share(&item(SHARE)?)))
+        }
+        SMB_SERVER => Some(Target::Server(server(Scheme::Smb, &item(SERVER)?))),
+        SFTP => Some(Target::Share(server(Scheme::Sftp, &item(HOST)?).share(""))),
         _ => None,
     }
 }
 
 pub fn spec_of(to: &Target) -> (Vec<u8>, HashMap<&'static str, Value<'static>>) {
     let server = to.server();
-    let mut items = HashMap::from([(SERVER, ended(&server.name))]);
-    match to {
-        Target::Share(share) => {
-            items.insert(KIND, ended(SMB_SHARE));
-            items.insert(SHARE, ended(&share.name));
-        }
+    let mut items = match to {
+        Target::Share(Share {
+            scheme: Scheme::Sftp,
+            ..
+        }) => HashMap::from([(KIND, ended(SFTP)), (HOST, ended(&server.name))]),
+        Target::Share(share) => HashMap::from([
+            (KIND, ended(SMB_SHARE)),
+            (SERVER, ended(&server.name)),
+            (SHARE, ended(&share.name)),
+        ]),
         Target::Server(_) => {
-            items.insert(KIND, ended(SMB_SERVER));
+            HashMap::from([(KIND, ended(SMB_SERVER)), (SERVER, ended(&server.name))])
         }
-    }
+    };
     if let Some(port) = server.port {
         items.insert(PORT, ended(&port.to_string()));
     }
