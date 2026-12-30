@@ -327,8 +327,8 @@ fn a_second_window_shares_the_connect_and_takes_over_its_question() {
     store
         .connect((OTHER, SECOND), &second.events, &share("media"))
         .unwrap();
+    assert_eq!(asks(&second), SECOND, "whoever asked last is asked");
     store.cancel((ME, FIRST));
-    assert_eq!(asks(&second), SECOND);
     store.login((OTHER, SECOND), &login("right", false));
     let result = Ok(folder("media"));
     let id = SECOND;
@@ -384,4 +384,20 @@ fn copies_in_a_connected_share_are_counted() {
         store.copies_in(&share("other"), &running),
         Copies::default()
     );
+}
+
+#[test]
+fn the_window_before_is_asked_again_when_the_last_one_gives_up() {
+    let (store, _) = store(Box::new(takes_the_right_password));
+    let (first, second) = (Client::new(), Client::new());
+    connect(&store, &first, "media");
+    assert_eq!(asks(&first), FIRST);
+    store
+        .connect((OTHER, SECOND), &second.events, &share("media"))
+        .unwrap();
+    assert_eq!(asks(&second), SECOND);
+    store.cancel((OTHER, SECOND));
+    assert_eq!(asks(&first), FIRST);
+    store.login((ME, FIRST), &login("right", false));
+    assert_eq!(first.next(), done(Ok(folder("media"))));
 }

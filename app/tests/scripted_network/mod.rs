@@ -487,3 +487,60 @@ fn a_share_disconnected_elsewhere_sends_the_window_home(cx: &mut TestAppContext)
     net.arrive(SHOWN);
     assert!(!net.drawn("network-0"));
 }
+
+#[gpui::test]
+fn disconnecting_another_share_leaves_the_login_up(cx: &mut TestAppContext) {
+    let mut net = Net::open(cx, network(&["photos"], &["media"]));
+    net.click("network-0");
+    let (id, _) = net.connect_sent();
+    net.ask_login(id, false);
+    net.click("network-1-button");
+    let sent = net.sent();
+    assert!(matches!(sent[..], [NetworkCommand::Disconnect { .. }]));
+    assert_eq!(net.says().as_deref(), Some("nas: needs a login"));
+}
+
+#[gpui::test]
+fn whatever_takes_the_login_away_gives_it_up(cx: &mut TestAppContext) {
+    let mut net = Net::open(cx, network(&[], &[]));
+    for address in ["smb://nas", "smb://nas:port/x", "smb://pi/x"] {
+        net.type_address("smb://nas/media");
+        let (id, _) = net.connect_sent();
+        net.ask_login(id, false);
+        net.type_address(address);
+        let sent = net.sent();
+        assert_eq!(sent.first(), Some(&NetworkCommand::Cancel(id)), "{address}");
+    }
+}
+
+fn back_in_the_slow_tab(cx: &mut TestAppContext) -> Net<'_> {
+    let net = Net::in_media(cx);
+    net.view.update(net.cx, |view, cx| {
+        view.new_tab(&nova_files_shell::Location::start(), cx);
+    });
+    net.cx.run_until_parked();
+    net.view.update(net.cx, |view, cx| view.switch_tab(0, cx));
+    net.cx.run_until_parked();
+    net.cx.executor().advance_clock(PAST_THE_WAIT);
+    net.cx.run_until_parked();
+    assert_eq!(net.says().as_deref(), Some("nas: waiting for an answer"));
+    net
+}
+
+#[gpui::test]
+fn a_tab_gone_back_to_keeps_its_files_when_the_wait_is_cancelled(cx: &mut TestAppContext) {
+    let mut net = back_in_the_slow_tab(cx);
+    net.click("island-cancel");
+    assert_eq!(net.folder(), Path::new(MEDIA));
+}
+
+#[gpui::test]
+fn a_tab_gone_back_to_keeps_its_files_when_the_server_is_gone(cx: &mut TestAppContext) {
+    let net = back_in_the_slow_tab(cx);
+    net.tell(NetworkEvent::Checked {
+        share: media(),
+        answers: false,
+    });
+    assert_eq!(net.folder(), Path::new(MEDIA));
+    assert_eq!(net.says().as_deref(), Some("nas: stopped answering"));
+}

@@ -26,6 +26,7 @@ impl Attempt {
 
     pub fn join(&mut self, asking: Asking, events: Events) {
         self.askers.push((asking, events));
+        self.question = None;
     }
 
     pub fn leave(&mut self, leaves: impl Fn(Asking) -> bool) {
@@ -39,14 +40,14 @@ impl Attempt {
         }
     }
 
-    pub fn ask(&mut self) -> Option<(ConnectId, Events, Receiver<Login>)> {
+    pub fn ask(&mut self) -> Option<(Asking, Events, Receiver<Login>)> {
         let Some((asking, events)) = self.askers.last() else {
             self.given_up = true;
             return None;
         };
         let (answers, answered) = mpsc::channel();
         self.question = Some((*asking, answers));
-        Some((asking.1, Arc::clone(events), answered))
+        Some((*asking, Arc::clone(events), answered))
     }
 
     pub fn starts_over(&mut self) -> bool {

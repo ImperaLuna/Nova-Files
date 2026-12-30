@@ -113,13 +113,16 @@ impl NetworkPart {
         if !(here || shown || going.is_some()) {
             return;
         }
-        let kept = match self.showing.take() {
-            Some(Showing::Gone { wanted, .. }) => wanted,
-            _ => None,
-        };
         if going.is_some() {
             self.host.nav.update(cx, Navigator::stay);
         }
+        if self.connecting().is_some() {
+            return;
+        }
+        let kept = match &self.showing {
+            Some(Showing::Gone { wanted, .. }) => wanted.clone(),
+            _ => None,
+        };
         let gone = Showing::Gone {
             share: share.clone(),
             checking: false,

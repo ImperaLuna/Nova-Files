@@ -379,15 +379,15 @@ impl Connecting {
     fn ask(&self, asked: &LoginAsked, again: bool) -> Option<Login> {
         loop {
             let shared = self.shared.upgrade()?;
-            let (id, events, answered) = lock(&shared).attempt(&self.share)?.ask()?;
+            let (asking, events, answered) = lock(&shared).attempt(&self.share)?.ask()?;
             drop(shared);
             let needed = Event::LoginNeeded {
-                id,
+                id: asking.1,
                 asked: asked.clone(),
                 again,
             };
             if events.deliver(needed).is_err() {
-                self.lose(id);
+                self.lose(asking);
             }
             if let Ok(login) = answered.recv() {
                 return Some(login);
@@ -395,11 +395,11 @@ impl Connecting {
         }
     }
 
-    fn lose(&self, gone: ConnectId) {
+    fn lose(&self, gone: Asking) {
         if let Some(shared) = self.shared.upgrade()
             && let Some(attempt) = lock(&shared).attempt(&self.share)
         {
-            attempt.leave(|(_, id)| id == gone);
+            attempt.leave(|asker| asker == gone);
         }
     }
 }

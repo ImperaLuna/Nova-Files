@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use gpui::{App, Context, SharedString, Subscription, Task, WeakEntity};
 use nova_files_api::{Entry, Event as BaseEvent, Listing};
-use nova_files_network_api::{Command, Event, NetworkFailure, NetworkList, Share};
+use nova_files_network_api::{Command, ConnectId, Event, NetworkFailure, NetworkList, Share};
 use nova_files_shell::assets::Icon;
 use nova_files_shell::{FolderRoot, Host, Location, NavEvent, Part, SidebarAt, Slots};
 
@@ -57,6 +57,15 @@ enum Showing {
     },
 }
 
+impl Showing {
+    const fn connecting(&self) -> Option<ConnectId> {
+        match self {
+            Self::Connecting(connecting) => Some(connecting.id),
+            _ => None,
+        }
+    }
+}
+
 impl NetworkPart {
     fn send(&self, command: Command) {
         self.host.link.send(command).ok();
@@ -68,8 +77,17 @@ impl NetworkPart {
     }
 
     fn show(&mut self, showing: Option<Showing>, cx: &mut Context<Self>) {
+        let next = showing.as_ref().and_then(Showing::connecting);
+        let dropped = self.connecting().filter(|id| Some(*id) != next);
+        if let Some(id) = dropped {
+            self.send(Command::Cancel(id));
+        }
         self.showing = showing;
         cx.notify();
+    }
+
+    fn connecting(&self) -> Option<ConnectId> {
+        self.showing.as_ref().and_then(Showing::connecting)
     }
 
     fn here(&self, cx: &App) -> Option<PathBuf> {
@@ -106,7 +124,7 @@ impl NetworkPart {
             Event::Disconnected { share, result } => match result {
                 Ok(()) => {}
                 Err(NetworkFailure::Copying { items }) => {
-                    self.showing = Some(Showing::Copying { share, items });
+                    self.show(Some(Showing::Copying { share, items }), cx);
                 }
                 Err(failure) => {
                     writeln!(io::stderr(), "nova-files: {share:?} stays: {failure:?}").ok();
@@ -138,13 +156,15 @@ impl NetworkPart {
         });
         self.host.rules.set_roots(OWNER, roots.collect());
         if left.is_some_and(|share| self.folder_of(&share).is_none()) {
-            self.showing = None;
+            self.show(None, cx);
             self.go(self.host.home.clone(), cx);
         }
     }
 
     pub fn disconnect(&mut self, share: Share, anyway: bool, cx: &mut Context<Self>) {
-        self.show(None, cx);
+        if self.connecting().is_none() {
+            self.show(None, cx);
+        }
         self.send(Command::Disconnect { share, anyway });
     }
 
@@ -170,9 +190,6 @@ impl NetworkPart {
     }
 
     fn left(&mut self, cx: &mut Context<Self>) {
-        if let Some(Showing::Connecting(connecting)) = &self.showing {
-            self.send(Command::Cancel(connecting.id));
-        }
         self.arriving = None;
         self.show(None, cx);
     }

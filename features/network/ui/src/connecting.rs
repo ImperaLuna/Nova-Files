@@ -65,8 +65,7 @@ impl NetworkPart {
                 before.from = from;
                 return;
             }
-            let before = before.id;
-            self.send(Command::Cancel(before));
+            self.show(None, cx);
         }
         let id = ConnectId(self.host.asks.next());
         let share = address.share.clone();
@@ -166,10 +165,7 @@ impl NetworkPart {
 
     pub(crate) fn give_up(&mut self, cx: &mut Context<Self>) -> Option<From> {
         let from = match &self.showing {
-            Some(Showing::Connecting(connecting)) => {
-                self.send(Command::Cancel(connecting.id));
-                Some(connecting.from)
-            }
+            Some(Showing::Connecting(connecting)) => Some(connecting.from),
             _ => None,
         };
         self.show(None, cx);

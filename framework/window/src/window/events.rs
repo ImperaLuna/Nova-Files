@@ -352,7 +352,7 @@ impl MainWindow {
         let Some(id) = self.asked.filter(|_| self.waiting()) else {
             return;
         };
-        if self.tab_folder_refused(id, cx) {
+        if self.listing.is_none() && self.tab_folder_refused(id, cx) {
             return;
         }
         self.asked = None;
