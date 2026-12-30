@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gpui::{App, Context, SharedString};
 use nova_files_api::{
     Archives, Command as BaseCommand, Entry, EntryId, EntryKind, Envelope, Event as BaseEvent,
     Listing, ListingId, Order,
 };
-use nova_files_network_api::{Command, Scheme, Share, Target};
+use nova_files_network_api::{Command, Connected, Scheme, Share, Target, is_hidden_share};
 use nova_files_shell::assets::Icon;
 use nova_files_shell::{
     FolderTree, Host, Line, Location, RowItem, Scene, SidebarRow, TabId, Toggle, TreeRow,
@@ -15,19 +16,21 @@ use nova_files_shell::{
 use crate::connecting::From;
 use crate::island::Said;
 use crate::page::{SharesPage, place, server_at};
-use crate::rows::{Shown, ShownShare};
+use crate::rows::{OPEN, Shown, ShownShare};
 use crate::waiting::SHOWS_AFTER;
 use crate::{NetworkPart, Timer};
 
 const ROW_PREFIX: &str = "network-tree-";
 const TOGGLE_LABEL: &str = "Show or hide what is inside";
-const HIDDEN_END: char = '$';
+const CHECKS_AGAIN_AFTER: Duration = Duration::from_secs(10);
 
 pub struct ServerTree {
     of: Target,
     root: PathBuf,
     tree: FolderTree,
+    offered: Vec<String>,
     spelled: HashMap<String, SharedString>,
+    refused: Vec<(Share, PathBuf)>,
     line: Line,
     may_ask_login: bool,
     slow: Option<Slow>,
@@ -53,7 +56,9 @@ impl ServerTree {
             of,
             tree: FolderTree::new(root.clone()),
             root,
+            offered: Vec::new(),
             spelled: HashMap::new(),
+            refused: Vec::new(),
             line: host.lines.open(cx, NetworkPart::tree_heard),
             may_ask_login: false,
             slow: None,
@@ -79,23 +84,29 @@ impl ServerTree {
         }
     }
 
-    fn listed(&mut self, path: &Path, entries: &[Entry]) {
-        if matches!(self.of, Target::Share(_)) || path != self.root {
-            self.tree.listed(path, entries);
-            return;
-        }
-        let names = entries
-            .iter()
-            .map(|entry| entry.name.to_string_lossy().into_owned())
-            .filter(|name| !name.ends_with(HIDDEN_END));
-        self.holds(names.collect());
+    fn is_list(&self, path: &Path) -> bool {
+        matches!(self.of, Target::Server(_)) && path == self.root
     }
 
-    fn holds(&mut self, names: Vec<String>) {
-        self.spelled = names
+    fn offers(&mut self, entries: &[Entry], connected: Vec<String>) {
+        self.offered = entries
+            .iter()
+            .map(|entry| entry.name.to_string_lossy().into_owned())
+            .filter(|name| !is_hidden_share(name))
+            .collect();
+        self.fill(connected);
+    }
+
+    fn fill(&mut self, connected: Vec<String>) {
+        self.spelled = connected
             .into_iter()
+            .chain(self.offered.iter().cloned())
             .map(|name| (name.to_lowercase(), name.into()))
             .collect();
+        if self.spelled.is_empty() {
+            self.tree.close(&self.root);
+            return;
+        }
         let folders: Vec<Entry> = (0..)
             .zip(self.spelled.keys())
             .map(|(id, name)| Entry {
@@ -133,11 +144,16 @@ impl NetworkPart {
         }
         for at in 0..self.trees.servers.len() {
             self.close_disconnected(at);
-            if picker {
-                self.list_connected(at);
+            if picker || !self.trees.servers[at].spelled.is_empty() {
+                self.fill_in_connected(at);
             }
         }
         self.open_connected(cx);
+        if self.trees.followed.is_none()
+            && let Some(listing) = self.host.entries.read(cx).listing().cloned()
+        {
+            self.follow(&listing, cx);
+        }
         self.list_trees(cx);
     }
 
@@ -175,15 +191,27 @@ impl NetworkPart {
         }
     }
 
-    fn list_connected(&mut self, at: usize) {
-        let Target::Server(server) = &self.trees.servers[at].of else {
-            return;
-        };
-        let names = self
-            .connected_on(server)
+    fn fill_in_connected(&mut self, at: usize) {
+        if matches!(self.trees.servers[at].of, Target::Server(_)) {
+            let names = self.connected_names(at);
+            self.trees.servers[at].fill(names);
+        }
+    }
+
+    fn connected_names(&self, at: usize) -> Vec<String> {
+        self.connected_on(&self.trees.servers[at].of.server())
             .map(|connected| connected.share.name.clone())
-            .collect();
-        self.trees.servers[at].holds(names);
+            .collect()
+    }
+
+    fn take_in(&mut self, at: usize, path: &Path, entries: &[Entry]) {
+        let connected = self.connected_names(at);
+        let tree = &mut self.trees.servers[at];
+        if tree.is_list(path) {
+            tree.offers(entries, connected);
+        } else {
+            tree.tree.listed(path, entries);
+        }
     }
 
     pub(crate) fn close_tree(&mut self, server: &Target) {
@@ -230,11 +258,13 @@ impl NetworkPart {
     fn list_trees(&mut self, cx: &Context<Self>) {
         let picker = self.host.scene(cx).picker;
         for at in 0..self.trees.servers.len() {
+            let tree = &mut self.trees.servers[at];
+            tree.slow.take_if(|_| tree.tree.settled());
             let id = ListingId(self.host.asks.next());
             while let Some(path) = self.trees.servers[at].tree.ask(id) {
                 if picker && self.trees.servers[at].inside(&path).is_none() {
                     self.trees.servers[at].tree.answered(id);
-                    self.list_connected(at);
+                    self.fill_in_connected(at);
                 } else if self.list_branch(at, (id, &path), cx) {
                     break;
                 } else {
@@ -259,7 +289,8 @@ impl NetworkPart {
                 .send(Command::ListShares { id, server, order })
                 .is_ok();
         };
-        let Some(connected) = self.connected_as(&share).filter(|_| !self.is_gone(&share)) else {
+        let may_ask = self.host.scene(cx).picker || !self.is_gone(&share);
+        let Some(connected) = self.connected_as(&share).filter(|_| may_ask) else {
             return false;
         };
         let sent = tree.line.send(BaseCommand::ListFolder {
@@ -271,9 +302,15 @@ impl NetworkPart {
         });
         let asked = share.clone();
         let timer = cx.spawn(async move |part, cx| {
-            cx.background_executor().timer(SHOWS_AFTER).await;
-            part.update(cx, |part, _| part.send(Command::Check(asked)))
-                .ok();
+            let mut wait = SHOWS_AFTER;
+            loop {
+                cx.background_executor().timer(wait).await;
+                let check = Command::Check(asked.clone());
+                if part.update(cx, |part, _| part.send(check)).is_err() {
+                    return;
+                }
+                wait = CHECKS_AGAIN_AFTER;
+            }
         });
         self.trees.servers[at].slow = Some(Slow {
             listing: id,
@@ -298,7 +335,10 @@ impl NetworkPart {
         match entries {
             Some(entries) => {
                 self.trees.servers[at].may_ask_login = false;
-                self.trees.servers[at].listed(&path, &entries);
+                self.take_in(at, &path, &entries);
+                if let Some((share, _)) = self.trees.servers[at].inside(&path) {
+                    self.answers(&share, cx);
+                }
             }
             None => self.unlisted(at, &path, cx),
         }
@@ -311,25 +351,49 @@ impl NetworkPart {
         let may_ask_login = std::mem::take(&mut tree.may_ask_login);
         let (inside, server) = (tree.inside(path), tree.of.server());
         let on_it = self.connected_on(&server).next().is_some();
-        if inside.is_none() && !may_ask_login && on_it {
-            self.list_connected(at);
+        if let Some((share, _)) = inside {
+            let tree = &mut self.trees.servers[at];
+            tree.tree.unreadable(path);
+            tree.refused.push((share.clone(), path.to_path_buf()));
+            self.send(Command::Check(share));
+            return;
+        }
+        if !may_ask_login && on_it {
+            self.fill_in_connected(at);
             return;
         }
         self.trees.servers[at].tree.close(path);
-        match inside {
-            Some((share, _)) => self.send(Command::Check(share)),
-            None if may_ask_login => self.connect_for_tree(Target::Server(server), cx),
-            None => self.failed(server.name, (Said::Failed, None), cx),
+        if self.connecting().is_some() {
+            return;
+        }
+        if may_ask_login {
+            self.connect_for_tree(Target::Server(server), cx);
+        } else {
+            self.failed(server.name, (Said::Failed, None), cx);
         }
     }
 
-    pub(crate) fn branch_gone(&mut self, share: &Share) {
+    pub(crate) fn branch_answers(&mut self, share: &Share) {
+        for tree in &mut self.trees.servers {
+            tree.refused
+                .retain(|(refused, _)| !refused.same_folder(share));
+        }
+    }
+
+    pub(crate) fn branch_gone(&mut self, share: &Share, cx: &Context<Self>) {
         for tree in &mut self.trees.servers {
             let slow = tree.slow.take_if(|slow| slow.share.same_folder(share));
             if let Some(path) = slow.and_then(|slow| tree.tree.answered(slow.listing)) {
                 tree.tree.close(&path);
             }
+            for (refused, path) in &tree.refused {
+                if refused.same_folder(share) {
+                    tree.tree.close(path);
+                }
+            }
         }
+        self.branch_answers(share);
+        self.list_trees(cx);
     }
 
     fn turn(&mut self, path: &Path, open: bool, cx: &mut Context<Self>) {
@@ -338,22 +402,32 @@ impl NetworkPart {
             return;
         };
         if !open {
-            tree.tree.toggle(path);
+            if tree.tree.settled() {
+                tree.tree.toggle(path);
+            } else {
+                tree.tree.close(path);
+            }
+            if tree.tree.settled() {
+                tree.may_ask_login = false;
+            }
+            self.list_trees(cx);
             cx.notify();
             return;
         }
+        let picker = self.host.scene(cx).picker;
         let (inside, of) = (tree.inside(path), tree.of.clone());
         match inside {
             Some((share, _)) if self.connected_as(&share).is_none() => {
                 self.connect_for_tree(Target::Share(share), cx);
                 return;
             }
-            Some((share, _)) if self.is_gone(&share) => {
+            Some((share, _)) if self.is_gone(&share) && !picker => {
                 let row = self.row_of(&share);
                 self.ask_about(share, (row, None), cx);
                 return;
             }
             Some(_) => {}
+            None if picker => {}
             None => {
                 if let Some(gone) = self.if_all_gone(&of.server()).cloned() {
                     self.ask_about(gone, (of, None), cx);
@@ -403,12 +477,11 @@ impl NetworkPart {
         let Some((at, path)) = branch else {
             return;
         };
-        let tree = &mut self.trees.servers[at];
         if !scene.filtering && !scene.picker {
-            tree.listed(&path, &listing.entries);
+            self.take_in(at, &path, &listing.entries);
         }
         if arrived {
-            tree.tree.reveal(&path);
+            self.trees.servers[at].tree.reveal(&path);
         }
         self.list_trees(cx);
         cx.notify();
@@ -424,7 +497,14 @@ impl NetworkPart {
         let (tree, _) = rows.nth(index).filter(|(_, row)| row.depth == 0)?;
         Some(match &tree.of {
             Target::Server(server) => Shown::Server(server.clone()),
-            Target::Share(share) => Shown::Share(self.shown_share(share)),
+            Target::Share(share) => {
+                let mut shown = self.shown_share(share);
+                shown.connected = shown.connected.map(|connected| Connected {
+                    start: connected.folder.clone(),
+                    ..connected
+                });
+                Shown::Share(shown)
+            }
         })
     }
 
@@ -442,6 +522,14 @@ impl NetworkPart {
         })
     }
 
+    fn ask_item(&self, share: &Share, wanted: Location) -> RowItem {
+        let share = share.clone();
+        self.item(Icon::Open, OPEN, move |part, cx| {
+            let row = part.row_of(&share);
+            part.ask_about(share.clone(), (row, Some(wanted.clone())), cx);
+        })
+    }
+
     fn tree_row(&self, tree: &ServerTree, row: &TreeRow, id: String, picker: bool) -> SidebarRow {
         let icon = if row.depth == 0 {
             Icon::Network
@@ -455,11 +543,16 @@ impl NetworkPart {
                 let shown = self.shown_share(&share);
                 let gone = self.is_gone(&share);
                 let row = match &shown.connected {
-                    Some(connected) if !gone => {
-                        let folder = connected.folder.join(inside);
-                        SidebarRow::new(id, icon, name, Location::Folder(folder))
+                    Some(connected) => {
+                        let folder = Location::Folder(connected.folder.join(inside));
+                        if gone && !picker {
+                            let ask = || self.ask_item(&share, folder.clone());
+                            SidebarRow::acting(id, icon, name, ask()).on_new_tab(ask())
+                        } else {
+                            SidebarRow::new(id, icon, name, folder)
+                        }
                     }
-                    _ => SidebarRow::acting(id, icon, name, self.open_item(&shown, From::Row))
+                    None => SidebarRow::acting(id, icon, name, self.open_item(&shown, From::Row))
                         .on_new_tab(self.open_item(&shown, From::RowInNewTab)),
                 };
                 let unreached = shown.connected.is_none();

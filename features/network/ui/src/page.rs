@@ -2,7 +2,7 @@ use std::path::Path;
 
 use gpui::{App, Context, SharedString};
 use nova_files_api::{Entry, Envelope, ListingId, Order};
-use nova_files_network_api::{Address, Command, Server, Target, address};
+use nova_files_network_api::{Address, Command, Server, Target, address, is_hidden_share};
 use nova_files_shell::assets::Icon;
 use nova_files_shell::path_bar::Crumb;
 use nova_files_shell::{Allow, FolderRules, Location, PageKind, PageRef};
@@ -13,7 +13,6 @@ use crate::rows::ShownShare;
 
 pub const ADDRESSES: &str = "smb:";
 pub const RULES: FolderRules = FolderRules::allowing(&[Allow::Restyle]);
-const HIDDEN_END: u8 = b'$';
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharesPage {
@@ -84,8 +83,8 @@ impl NetworkPart {
     }
 
     pub(crate) fn hides(&self, entry: &Entry, cx: &App) -> bool {
-        let name = entry.name.as_encoded_bytes();
-        name.last() == Some(&HIDDEN_END) && self.host.scene(cx).on_page::<SharesPage>().is_some()
+        entry.name.to_str().is_some_and(is_hidden_share)
+            && self.host.scene(cx).on_page::<SharesPage>().is_some()
     }
 }
 

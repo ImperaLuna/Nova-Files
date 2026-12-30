@@ -10,7 +10,7 @@ use crate::connecting::From;
 use crate::page::{SharesPage, place};
 
 const ROW_PREFIX: &str = "network-";
-const OPEN: &str = "Open";
+pub const OPEN: &str = "Open";
 const NEW_TAB: &str = "Open in new tab";
 const ALWAYS_SHOW: &str = "Always show";
 const ALWAYS_SHOW_SERVER: &str = "Always show server";

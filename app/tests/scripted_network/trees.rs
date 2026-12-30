@@ -274,6 +274,132 @@ fn the_picker_shows_only_the_folders_that_are_connected(cx: &mut TestAppContext)
     net.branch_listed(0, &folder(MEDIA), &["Films"]);
     net.click("network-tree-2");
     net.arrive(FILMS);
+    net.tell(checked("media", false));
+    net.click("network-tree-1");
+    net.arrive(MEDIA);
     net.tell(with_server(&[], &[]));
     assert!(!net.drawn("network-tree-0"));
+}
+
+#[gpui::test]
+fn a_tree_that_fails_leaves_another_servers_login_alone(cx: &mut TestAppContext) {
+    for may_ask in [true, false] {
+        let mut net = Net::open(cx, with_server(&[], &[]));
+        net.click("network-tree-0-expander");
+        if !may_ask {
+            net.branch_refused(0);
+            let (id, _) = net.target_sent();
+            net.connected(id, Opened::Shares);
+        }
+        net.type_address("smb://pi/x");
+        let (id, _) = net.connect_sent();
+        net.ask_login(id, false);
+        net.branch_refused(0);
+        assert_eq!(net.says().as_deref(), Some("pi: needs a login"));
+        assert_eq!(net.sent(), []);
+    }
+}
+
+#[gpui::test]
+fn folders_connected_elsewhere_come_and_go_in_an_open_tree(cx: &mut TestAppContext) {
+    let mut net = Net::with_open_server(cx, &["media"]);
+    net.tell(with_server(&["media", "secret$"], &[]));
+    assert!(net.drawn("network-tree-3") && !net.drawn("network-tree-4"));
+    net.tell(with_server(&["media"], &[]));
+    assert!(net.drawn("network-tree-2") && !net.drawn("network-tree-3"));
+
+    net.tell(network(&[], &[]));
+    net.tell(network(&["media"], &[]));
+    net.view
+        .update(net.cx, |view, _| view.open(Path::new(MEDIA)));
+    net.arrive(MEDIA);
+    net.branch_refused(0);
+    assert!(net.drawn("network-tree-1") && !net.drawn("network-tree-2"));
+    net.tell(network(&["media", "photos"], &[]));
+    assert!(net.drawn("network-tree-2"));
+}
+
+#[gpui::test]
+fn a_listing_is_checked_on_until_it_ends_and_the_next_one_follows(cx: &mut TestAppContext) {
+    let mut net = Net::with_open_server(cx, &["media", "photos"]);
+    net.click("network-tree-1-expander");
+    net.click("network-tree-2-expander");
+    net.branch_asked(0).unwrap();
+    assert_eq!(net.branch_asked(0), None, "one at a time");
+    net.sent();
+    for wait in [PAST_THE_WAIT, Duration::from_secs(11)] {
+        net.cx.executor().advance_clock(wait);
+        net.cx.run_until_parked();
+        assert_eq!(net.sent(), [NetworkCommand::Check(media())]);
+        net.tell(checked("media", true));
+    }
+    net.tell(checked("media", false));
+    net.branch_listed(0, &folder(PHOTOS), &["2025"]);
+}
+
+#[gpui::test]
+fn closing_an_arrow_gives_up_what_it_asked_for(cx: &mut TestAppContext) {
+    let mut net = Net::open(cx, with_server(&[], &[]));
+    net.click("network-tree-0-expander");
+    net.click("network-tree-0-expander");
+    net.branch_refused(0);
+    assert_eq!((net.sent(), net.says()), (vec![], None));
+    net.click("network-tree-0-expander");
+    net.branch_listed(0, &Asked::Shares, &["media"]);
+    assert!(net.drawn("network-tree-1"));
+}
+
+#[gpui::test]
+fn reconnect_opens_the_folder_that_was_clicked(cx: &mut TestAppContext) {
+    let mut net = Net::with_open_server(cx, &["media"]);
+    net.click("network-tree-1-expander");
+    net.branch_listed(0, &folder(MEDIA), &["Films"]);
+    net.tell(checked("media", false));
+    net.click("network-tree-2");
+    net.click("island-reconnect");
+    net.tell(checked("media", true));
+    net.arrive(FILMS);
+}
+
+#[gpui::test]
+fn a_folder_that_cant_be_read_loses_its_arrow_unless_the_server_is_gone(cx: &mut TestAppContext) {
+    let mut net = Net::with_open_server(cx, &["media"]);
+    for gone in [true, false] {
+        net.click("network-tree-1-expander");
+        net.branch_refused(0);
+        assert!(!net.drawn("network-tree-1-expander"));
+        net.tell(checked("media", !gone));
+        net.tell(checked("media", true));
+        assert_eq!(net.drawn("network-tree-1-expander"), gone);
+    }
+}
+
+#[gpui::test]
+fn a_folder_shown_before_its_server_is_known_is_found_later(cx: &mut TestAppContext) {
+    let mut net = Net::open(cx, network(&[], &[]));
+    net.view
+        .update(net.cx, |view, _| view.open(Path::new(MEDIA)));
+    net.arrive(MEDIA);
+    net.tell(network(&["media"], &[]));
+    net.branch_listed(0, &Asked::Shares, &["Media"]);
+    assert_eq!(net.marked_in_tree(), ["Media"]);
+}
+
+#[gpui::test]
+fn a_folder_disconnected_while_it_is_listed_is_checked_no_more(cx: &mut TestAppContext) {
+    let mut net = Net::with_open_server(cx, &["media", "photos"]);
+    net.click("network-tree-2-expander");
+    net.branch_refused(0);
+    net.click("network-tree-1-expander");
+    net.branch_asked(0).unwrap();
+    net.tell(checked("media", false));
+    assert!(!net.drawn("network-tree-2-expander"), "photos was refused");
+    net.tell(checked("media", true));
+    net.click("network-tree-1-expander");
+    net.branch_asked(0).unwrap();
+    net.tell(with_server(&["photos"], &[]));
+    net.sent();
+    net.cx.executor().advance_clock(PAST_THE_WAIT);
+    net.cx.run_until_parked();
+    assert_eq!(net.sent(), []);
 }

@@ -7,13 +7,12 @@ use nova_files_api::{
 };
 use nova_files_entries_core::Client;
 use nova_files_entries_core::list::sort_key;
-use nova_files_network_api::{Answer, Ask, Asked, NetworkFailure, Server};
+use nova_files_network_api::{Answer, Ask, Asked, NetworkFailure, Server, is_hidden_share};
 
 use crate::attempt::{Next, Tried};
 use crate::store::{Store, lock};
 
 const THREAD: &str = "nova-files-list-shares";
-const HIDDEN_END: char = '$';
 
 impl Store {
     pub fn list(
@@ -74,7 +73,7 @@ impl Store {
 fn entries(names: Vec<String>, (order, hidden): (Order, HiddenFiles)) -> Arc<[Entry]> {
     let mut names: Vec<_> = names
         .into_iter()
-        .filter(|name| hidden == HiddenFiles::Shown || !name.ends_with(HIDDEN_END))
+        .filter(|name| hidden == HiddenFiles::Shown || !is_hidden_share(name))
         .map(|name| (name.into(), EntryKind::Folder))
         .collect();
     names.sort_by_cached_key(sort_key);

@@ -134,7 +134,7 @@ impl NetworkPart {
             let server = share.on();
             let first = !self.gone.iter().any(|gone| gone.same_server(share));
             self.gone.push(share.clone());
-            self.branch_gone(share);
+            self.branch_gone(share, cx);
             if first {
                 self.check_others_on(&server);
             }
@@ -234,6 +234,7 @@ impl NetworkPart {
     }
 
     pub(crate) fn answers(&mut self, share: &Share, cx: &mut Context<Self>) {
+        self.branch_answers(share);
         let was_gone = self.is_gone(share);
         self.gone.retain(|gone| !gone.same_folder(share));
         if was_gone {
