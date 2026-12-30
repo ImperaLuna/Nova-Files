@@ -561,3 +561,28 @@ fn a_tab_gone_back_to_keeps_its_files_when_the_server_is_gone(cx: &mut TestAppCo
     assert_eq!(net.folder(), Path::new(MEDIA));
     assert_eq!(net.says().as_deref(), Some("nas: stopped answering"));
 }
+
+#[gpui::test]
+fn an_address_or_a_folder_can_be_typed_on_the_start_page(cx: &mut TestAppContext) {
+    let mut net = Net::open(cx, network(&[], &[]));
+    net.click("place-start");
+    net.click("path");
+    assert_eq!(net.typed().as_deref(), Some(""));
+    net.cx.simulate_keystrokes("escape");
+    assert_eq!(net.typed(), None);
+
+    net.type_address("smb://nas/media");
+    let (id, share) = net.connect_sent();
+    assert_eq!(share, media());
+    let result = Err(NetworkFailure::Unreachable);
+    net.tell(NetworkEvent::Connected { id, result });
+    assert_eq!(net.typed().as_deref(), Some("smb://nas/media"));
+    assert!(net.view.read_with(net.cx, |view, _| view.is_on_start()));
+
+    net.type_address("Projects");
+    let home = net
+        .view
+        .read_with(net.cx, |view, _| view.host().home.clone());
+    net.arrive(home.join("Projects").to_str().unwrap());
+    assert_eq!(net.typed(), None);
+}

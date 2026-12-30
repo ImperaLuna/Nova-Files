@@ -32,11 +32,19 @@ impl PathBar {
         self.field.as_ref().map(|typing| &typing.field)
     }
 
-    pub fn start_typing(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.host.rules.root_of(folder).map_or_else(
-            || shown_path(folder, &self.host.home),
-            |root| root.address_of(folder),
-        );
+    pub fn start_typing(
+        &mut self,
+        from: Option<&Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = from.map_or_else(String::new, |folder| {
+            self.host.rules.root_of(folder).map_or_else(
+                || shown_path(folder, &self.host.home),
+                |root| root.address_of(folder),
+            )
+        });
+        let from = from.unwrap_or(&self.host.home).to_path_buf();
         self.menu = None;
         let field = cx.new(TextField::new);
         field.update(cx, |field, cx| {
@@ -55,7 +63,7 @@ impl PathBar {
         window.focus(&focus, cx);
         self.field = Some(PathField {
             field,
-            from: folder.to_path_buf(),
+            from,
             shown,
             going: None,
             held: false,
