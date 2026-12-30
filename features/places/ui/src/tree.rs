@@ -4,23 +4,19 @@ use gpui::{App, Context, WeakEntity};
 use nova_files_api::{Command, Event, Listing, ListingId, Order};
 use nova_files_shell::assets::Icon;
 use nova_files_shell::{
-    Host, KnownFolders, Line, Location, Part, Published, RowItem, Scene, SidebarAt, SidebarRow,
-    Slots, TabId,
+    FolderTree, Host, KnownFolders, Line, Location, Part, Published, RowItem, Scene, SidebarAt,
+    SidebarRow, Slots, TabId, Toggle, TreeRow,
 };
 
-use crate::folder_tree::{FolderTree, Toggle, TreeRow};
 use crate::shown::HOME_LABEL;
 
 const ROW_PREFIX: &str = "tree-";
-const TOGGLE_LABEL: &str = "Show or hide what is inside";
 
 pub struct TreePart {
     host: Host,
     this: WeakEntity<Self>,
     tree: FolderTree,
     line: Line,
-    asked: Option<(ListingId, PathBuf)>,
-    next_listing: u64,
     shown: Option<(Option<TabId>, PathBuf)>,
 }
 
@@ -32,7 +28,7 @@ impl TreePart {
     }
 
     pub const fn settled(&self) -> bool {
-        self.asked.is_none()
+        self.tree.settled()
     }
 
     fn listed(&mut self, listing: &Listing, _: bool, cx: &mut Context<Self>) {
@@ -44,7 +40,9 @@ impl TreePart {
         let shown = Some((tab, listing.path.clone()));
         let arrived = self.shown != shown;
         self.shown = shown;
-        self.tree.listed(&listing.path, &listing.entries);
+        if !scene.filtering {
+            self.tree.listed(&listing.path, &listing.entries);
+        }
         if arrived {
             self.tree.reveal(&listing.path);
         }
@@ -53,15 +51,18 @@ impl TreePart {
     }
 
     fn heard(&mut self, event: Event, cx: &mut Context<Self>) {
-        let asked = self.asked.as_ref().map(|(id, _)| *id);
         match event {
-            Event::FolderListed(listing) if asked == Some(listing.id) => {
-                self.asked = None;
-                self.tree.listed(&listing.path, &listing.entries);
+            Event::FolderListed(listing) => {
+                let Some(folder) = self.tree.answered(listing.id) else {
+                    return;
+                };
+                self.tree.listed(&folder, &listing.entries);
             }
-            Event::FolderUnreadable { id, path, .. } if asked == Some(id) => {
-                self.asked = None;
-                self.tree.unreadable(&path);
+            Event::FolderUnreadable { id, .. } => {
+                let Some(folder) = self.tree.answered(id) else {
+                    return;
+                };
+                self.tree.unreadable(&folder);
             }
             _ => return,
         }
@@ -70,29 +71,25 @@ impl TreePart {
     }
 
     fn list_next(&mut self) {
-        if self.asked.is_some() {
-            return;
-        }
-        let Some(path) = self.tree.next_to_list() else {
+        let id = ListingId(self.host.asks.next());
+        let Some(path) = self.tree.ask(id) else {
             return;
         };
-        let id = ListingId(self.next_listing);
-        self.next_listing += 1;
         let sent = self.line.send(Command::ListFolder {
             id,
-            path: path.clone(),
+            path,
             order: Order::default(),
             filter: String::new(),
             archives: nova_files_api::Archives::Enter,
         });
-        if sent.is_ok() {
-            self.asked = Some((id, path));
+        if sent.is_err() {
+            self.tree.answered(id);
         }
     }
 
     fn toggler(&self, path: PathBuf) -> RowItem {
         let part = self.this.clone();
-        RowItem::new(Icon::Chevron, TOGGLE_LABEL, move |cx| {
+        RowItem::new(Icon::Chevron, Toggle::LABEL, move |cx| {
             part.update(cx, |part, cx| part.toggle(&path, cx)).ok();
         })
     }
@@ -151,8 +148,6 @@ impl Part for TreePart {
             this: cx.entity().downgrade(),
             tree: FolderTree::new(host.home.clone()),
             line,
-            asked: None,
-            next_listing: 0,
             shown: None,
         }
     }

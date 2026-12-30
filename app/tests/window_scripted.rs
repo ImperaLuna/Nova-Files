@@ -1,5 +1,6 @@
 #![expect(clippy::unwrap_used, reason = "test setup should fail loudly")]
 
+mod scripted_core;
 mod scripted_drives;
 mod scripted_follow;
 mod scripted_icons;
@@ -17,13 +18,11 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
 
 use gpui::{Entity, Point, TestAppContext, VisualTestContext, point, px};
 use nova_files_api::{
-    ClientId, Command, CoreMessage, Details, Entry, EntryId, EntryKind, Event, EventSink, Fit,
-    HiddenFiles, Listing, ListingId, Message, Mode, Order, Palette, SortKey, Theme, ThumbnailSize,
-    Unreadable,
+    ClientId, Command, CoreMessage, Details, Entry, EntryId, EntryKind, Event, Fit, HiddenFiles,
+    Listing, ListingId, Message, Mode, Order, Palette, SortKey, Theme, ThumbnailSize, Unreadable,
 };
 use nova_files_look_api as look_api;
 use nova_files_places_api::{self as places_api, Bookmark, Place, PlaceKind};
@@ -36,86 +35,13 @@ use nova_files_thumbnails_api::Event as ThumbnailsEvent;
 use nova_files_thumbnails_ui::ThumbnailsPart;
 use nova_files_window::{Colors, MainWindow};
 
+use scripted_core::Core;
+
 const SHOWN: &str = "/shown";
 const MISSING: &str = "/shown/missing";
 const OTHER: &str = "/other";
 const ENTRIES: u32 = 3;
 const MANY: u32 = 500;
-
-struct Core {
-    messages: Receiver<CoreMessage>,
-    events: Option<Box<dyn EventSink>>,
-    window: Option<ClientId>,
-    tree: Option<(ClientId, Box<dyn EventSink>)>,
-    tree_listings: Vec<(ListingId, PathBuf)>,
-}
-
-impl Core {
-    fn try_recv(&mut self) -> Option<CoreMessage> {
-        while let Ok(message) = self.messages.try_recv() {
-            match message {
-                CoreMessage::Connected { client, events } if self.window.is_none() => {
-                    self.window = Some(client);
-                    self.events = Some(events);
-                }
-                CoreMessage::Connected { client, events } => self.tree = Some((client, events)),
-                CoreMessage::Command { client, command } if Some(client) != self.window => {
-                    if let Some(Command::ListFolder { id, path, .. }) = command.get::<Command>() {
-                        self.tree_listings.push((*id, path.clone()));
-                    }
-                }
-                CoreMessage::Disconnected { client } if Some(client) != self.window => {}
-                message => return Some(message),
-            }
-        }
-        None
-    }
-
-    fn next_listing(&mut self) -> Option<(ListingId, PathBuf)> {
-        while let Some(message) = self.try_recv() {
-            if let Some(Command::ListFolder { id, path, .. }) = message.into_command::<Command>() {
-                return Some((id, path));
-            }
-        }
-        None
-    }
-
-    fn thumbnail_requests(&mut self) -> Vec<(u32, u32)> {
-        let mut requests = Vec::new();
-        while let Some(message) = self.try_recv() {
-            if let Some(Command::Rows { first, count, .. }) = message.into_command::<Command>() {
-                requests.push((first.0, count));
-            }
-        }
-        requests
-    }
-
-    fn commands(&mut self) -> Vec<Command> {
-        self.sent()
-    }
-
-    fn sent<M: Message>(&mut self) -> Vec<M> {
-        let mut sent = Vec::new();
-        while let Some(message) = self.try_recv() {
-            if let Some(command) = message.into_command::<M>() {
-                sent.push(command);
-            }
-        }
-        sent
-    }
-
-    fn send<M: Message>(&self, message: M) {
-        self.events.as_ref().unwrap().deliver(message).unwrap();
-    }
-
-    fn refuse(&self, id: ListingId, path: &Path) {
-        self.send(Event::FolderUnreadable {
-            id,
-            path: path.to_owned(),
-            reason: Unreadable::Missing,
-        });
-    }
-}
 
 fn window(cx: &mut TestAppContext) -> (Entity<MainWindow>, &mut VisualTestContext, Core) {
     cx.update(|cx| cx.set_global(nova_files::parts()));
@@ -129,14 +55,7 @@ fn window_with_parts(
     let (view, cx) = cx.add_window_view(|_, cx| {
         MainWindow::with_home(&connector, Path::new(SHOWN), PathBuf::from(SHOWN), cx)
     });
-    let core = Core {
-        messages,
-        events: None,
-        window: None,
-        tree: None,
-        tree_listings: Vec::new(),
-    };
-    (view, cx, core)
+    (view, cx, Core::new(messages))
 }
 
 fn answer_listing(core: &mut Core, count: u32) -> ListingId {

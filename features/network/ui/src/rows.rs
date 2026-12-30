@@ -10,7 +10,7 @@ use crate::connecting::From;
 use crate::page::{SharesPage, place};
 
 const ROW_PREFIX: &str = "network-";
-const OPEN: &str = "Open";
+pub const OPEN: &str = "Open";
 const NEW_TAB: &str = "Open in new tab";
 const ALWAYS_SHOW: &str = "Always show";
 const ALWAYS_SHOW_SERVER: &str = "Always show server";
@@ -96,7 +96,7 @@ impl NetworkPart {
         self.kept_servers().any(|kept| kept.same_server(server))
     }
 
-    fn item(
+    pub(crate) fn item(
         &self,
         icon: Icon,
         label: &'static str,
@@ -108,13 +108,13 @@ impl NetworkPart {
         })
     }
 
-    fn open_item(&self, shown: &ShownShare, from: From) -> RowItem {
+    pub(crate) fn open_item(&self, shown: &ShownShare, from: From) -> RowItem {
         let (icon, label) = open_words(from);
         let shown = shown.clone();
         self.item(icon, label, move |part, cx| part.open(&shown, from, cx))
     }
 
-    fn open_server_item(&self, server: &Server, from: From) -> RowItem {
+    pub(crate) fn open_server_item(&self, server: &Server, from: From) -> RowItem {
         let (icon, label) = open_words(from);
         let server = server.clone();
         self.item(icon, label, move |part, cx| {
@@ -148,7 +148,7 @@ impl NetworkPart {
         let list = place(server.clone());
         if let Some(gone) = self.if_all_gone(server).cloned() {
             let row = Target::Server(server.clone());
-            self.ask_about(gone, (row, list), cx);
+            self.ask_about(gone, (row, Some(list)), cx);
         } else if from == From::RowInNewTab {
             self.host
                 .nav
@@ -163,7 +163,7 @@ impl NetworkPart {
             Some(folder) if self.is_gone(&shown.share) => {
                 let wanted = Location::Folder(folder.clone());
                 let row = Target::Share(shown.share.clone());
-                self.ask_about(shown.share.clone(), (row, wanted), cx);
+                self.ask_about(shown.share.clone(), (row, Some(wanted)), cx);
             }
             Some(folder) if from == From::RowInNewTab => {
                 let place = Location::Folder(folder.clone());
@@ -180,7 +180,7 @@ impl NetworkPart {
 const fn open_words(from: From) -> (Icon, &'static str) {
     match from {
         From::RowInNewTab => (Icon::Plus, NEW_TAB),
-        From::Row | From::AddressBar => (Icon::Open, OPEN),
+        From::Row | From::AddressBar | From::Tree => (Icon::Open, OPEN),
     }
 }
 
@@ -291,7 +291,8 @@ pub fn row_menu(part: &NetworkPart, row: &str, _: &App) -> Vec<Vec<RowItem>> {
     let shown = row
         .strip_prefix(ROW_PREFIX)
         .and_then(|index| index.parse().ok())
-        .and_then(|index: usize| part.shown().into_iter().nth(index));
+        .and_then(|index: usize| part.shown().into_iter().nth(index))
+        .or_else(|| part.tree_shown(row));
     let (open, target, connected) = match &shown {
         None => return Vec::new(),
         Some(Shown::Share(shown)) => (

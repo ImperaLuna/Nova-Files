@@ -256,6 +256,7 @@ pub struct SidebarRow {
     pub above: Option<Gap>,
     pub below: Option<Gap>,
     pub drags: bool,
+    pub dimmed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -288,6 +289,7 @@ impl SidebarRow {
             above: None,
             below: None,
             drags: false,
+            dimmed: false,
         }
     }
 
@@ -369,6 +371,12 @@ impl SidebarRow {
         self.drags = drags;
         self
     }
+
+    #[must_use]
+    pub const fn dimmed(mut self, dimmed: bool) -> Self {
+        self.dimmed = dimmed;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -376,6 +384,7 @@ pub enum SidebarAt {
     Places,
     Drives,
     Tree,
+    Network,
 }
 
 #[cfg(test)]

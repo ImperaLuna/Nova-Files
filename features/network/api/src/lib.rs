@@ -25,6 +25,13 @@ pub use service::{
 /// The most shares and servers that can be kept; one past it isn't.
 pub const MAX_KEPT: usize = 64;
 
+const HIDDEN_END: char = '$';
+
+/// Whether a server means the share it calls `name` to stay out of sight.
+pub fn is_hidden_share(name: &str) -> bool {
+    name.ends_with(HIDDEN_END)
+}
+
 /// Names one [`Command::Connect`]. The client picks it; the core only
 /// echoes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

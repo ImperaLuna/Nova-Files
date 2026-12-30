@@ -92,6 +92,7 @@ impl Host {
             selected: entries.selected_count(),
             picker: entries.picker(),
             searching: entries.searching(),
+            filtering: entries.filtering(),
             showing: entries.showing(),
         }
     }

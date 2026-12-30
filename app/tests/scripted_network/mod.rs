@@ -14,6 +14,7 @@ use super::*;
 mod server;
 mod sftp;
 mod shares;
+mod trees;
 
 const MEDIA: &str = "/net/media";
 const FILMS: &str = "/net/media/Films";

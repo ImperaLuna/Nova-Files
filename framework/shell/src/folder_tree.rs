@@ -1,14 +1,11 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::f32::consts::FRAC_PI_2;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use gpui::SharedString;
-use nova_files_api::{Entry, EntryKind};
-
-use crate::shown::folder_name;
+use nova_files_api::{Entry, EntryKind, ListingId};
 
 const HIDDEN: u8 = b'.';
 
@@ -18,6 +15,7 @@ pub struct FolderTree {
     open: HashSet<PathBuf>,
     children: HashMap<PathBuf, Vec<OsString>>,
     waiting: VecDeque<PathBuf>,
+    asked: Option<(ListingId, PathBuf)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,22 +34,7 @@ pub struct TreeRow {
 }
 
 impl Toggle {
-    pub const fn angle(self) -> f32 {
-        match self {
-            Self::Open => FRAC_PI_2,
-            Self::Closed | Self::None => 0.0,
-        }
-    }
-}
-
-impl TreeRow {
-    pub const fn is_root(&self) -> bool {
-        self.depth == 0
-    }
-
-    pub fn is_here(&self, here: Option<&Path>) -> bool {
-        here == Some(self.path.as_path())
-    }
+    pub const LABEL: &str = "Show or hide what is inside";
 }
 
 impl FolderTree {
@@ -61,16 +44,17 @@ impl FolderTree {
             open: HashSet::new(),
             children: HashMap::new(),
             waiting: VecDeque::new(),
+            asked: None,
         }
     }
 
     pub fn rows(&self) -> Vec<TreeRow> {
         let mut rows = Vec::new();
-        self.push_rows(&self.root, folder_name(&self.root), 0, &mut rows);
+        self.push_rows(&self.root, 0, &mut rows);
         rows
     }
 
-    fn push_rows(&self, path: &Path, name: SharedString, depth: usize, rows: &mut Vec<TreeRow>) {
+    fn push_rows(&self, path: &Path, depth: usize, rows: &mut Vec<TreeRow>) {
         let children = self.children.get(path);
         let toggle = match children {
             Some(children) if children.is_empty() => Toggle::None,
@@ -79,7 +63,12 @@ impl FolderTree {
         };
         rows.push(TreeRow {
             path: path.to_owned(),
-            name,
+            name: path
+                .file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into_owned()
+                .into(),
             depth,
             toggle,
         });
@@ -87,9 +76,7 @@ impl FolderTree {
             return;
         }
         for child in children.into_iter().flatten() {
-            let child_path = path.join(child);
-            let child_name = child.to_string_lossy().into_owned().into();
-            self.push_rows(&child_path, child_name, depth + 1, rows);
+            self.push_rows(&path.join(child), depth + 1, rows);
         }
     }
 
@@ -140,8 +127,29 @@ impl FolderTree {
         }
     }
 
-    pub fn next_to_list(&mut self) -> Option<PathBuf> {
-        self.waiting.pop_front()
+    pub fn close(&mut self, folder: &Path) {
+        self.open.retain(|open| !open.starts_with(folder));
+        self.children.retain(|held, _| !held.starts_with(folder));
+        self.waiting.retain(|waiting| !waiting.starts_with(folder));
+        self.asked.take_if(|(_, asked)| asked.starts_with(folder));
+    }
+
+    pub fn ask(&mut self, id: ListingId) -> Option<PathBuf> {
+        if self.asked.is_some() {
+            return None;
+        }
+        let folder = self.waiting.pop_front()?;
+        self.asked = Some((id, folder.clone()));
+        Some(folder)
+    }
+
+    pub fn answered(&mut self, id: ListingId) -> Option<PathBuf> {
+        let (_, folder) = self.asked.take_if(|(asked, _)| *asked == id)?;
+        Some(folder)
+    }
+
+    pub const fn settled(&self) -> bool {
+        self.asked.is_none()
     }
 
     pub fn listed(&mut self, folder: &Path, entries: &[Entry]) {
@@ -197,6 +205,44 @@ mod tests {
         FolderTree::new(PathBuf::from("/home/me"))
     }
 
+    const ID: ListingId = ListingId(1);
+
+    fn next_to_list(tree: &mut FolderTree) -> Option<PathBuf> {
+        let asked = tree.ask(ID);
+        assert_eq!(tree.answered(ID), asked);
+        asked
+    }
+
+    #[test]
+    fn one_folder_is_asked_for_at_a_time_and_only_its_answer_counts() {
+        let mut tree = home();
+        tree.reveal(Path::new("/home/me/a/b"));
+        assert_eq!(tree.ask(ID).as_deref(), Some(Path::new("/home/me")));
+        assert_eq!(tree.ask(ListingId(2)), None);
+        assert_eq!(tree.answered(ListingId(2)), None);
+        assert!(!tree.settled());
+        assert!(tree.answered(ID).is_some() && tree.settled());
+        assert_eq!(tree.ask(ID).as_deref(), Some(Path::new("/home/me/a")));
+    }
+
+    #[test]
+    fn closing_a_folder_forgets_it_and_whatever_is_below() {
+        let mut tree = home();
+        let root = Path::new("/home/me");
+        let a = Path::new("/home/me/a");
+        tree.reveal(Path::new("/home/me/a/b/c"));
+        assert_eq!(tree.ask(ID).as_deref(), Some(root));
+        tree.answered(ID);
+        tree.listed(root, &entries(&["a"], &[]));
+        assert_eq!(tree.ask(ID).as_deref(), Some(a));
+        tree.close(a);
+        assert!(tree.settled());
+        assert_eq!(tree.ask(ID), None);
+        assert_eq!(shown(&tree)[1], ("a".to_owned(), 1, Toggle::Closed));
+        tree.toggle(a);
+        assert_eq!(tree.ask(ID).as_deref(), Some(a));
+    }
+
     #[test]
     fn a_new_tree_shows_its_root_closed() {
         let tree = home();
@@ -207,8 +253,8 @@ mod tests {
     fn opening_lists_and_shows_subfolders_a_to_z_without_hidden_ones() {
         let mut tree = home();
         tree.toggle(Path::new("/home/me"));
-        assert_eq!(tree.next_to_list(), Some(PathBuf::from("/home/me")));
-        assert_eq!(tree.next_to_list(), None);
+        assert_eq!(next_to_list(&mut tree), Some(PathBuf::from("/home/me")));
+        assert_eq!(next_to_list(&mut tree), None);
         tree.listed(
             Path::new("/home/me"),
             &entries(&["music", ".config", "Desktop"], &["notes.txt"]),
@@ -240,13 +286,13 @@ mod tests {
         let mut tree = home();
         let root = Path::new("/home/me");
         tree.toggle(root);
-        tree.next_to_list();
+        next_to_list(&mut tree);
         tree.listed(root, &entries(&["a"], &[]));
         tree.toggle(root);
         assert_eq!(shown(&tree), [("me".to_owned(), 0, Toggle::Closed)]);
-        assert_eq!(tree.next_to_list(), None);
+        assert_eq!(next_to_list(&mut tree), None);
         tree.toggle(root);
-        assert_eq!(tree.next_to_list(), Some(root.to_owned()));
+        assert_eq!(next_to_list(&mut tree), Some(root.to_owned()));
         assert_eq!(shown(&tree).len(), 2);
     }
 
@@ -254,7 +300,7 @@ mod tests {
     fn revealing_opens_the_folders_down_to_the_one_holding_it() {
         let mut tree = home();
         tree.reveal(Path::new("/home/me/Projects/nova/src"));
-        let waiting: Vec<PathBuf> = std::iter::from_fn(|| tree.next_to_list()).collect();
+        let waiting: Vec<PathBuf> = std::iter::from_fn(|| next_to_list(&mut tree)).collect();
         assert_eq!(
             waiting,
             [
@@ -279,11 +325,11 @@ mod tests {
         let mut tree = home();
         tree.listed(Path::new("/home/me"), &entries(&["a"], &[]));
         tree.reveal(Path::new("/home/me/a"));
-        assert_eq!(tree.next_to_list(), None);
+        assert_eq!(next_to_list(&mut tree), None);
         assert_eq!(shown(&tree).len(), 2);
         tree.reveal(Path::new("/home/me"));
         tree.reveal(Path::new("/etc/nix"));
-        assert_eq!(tree.next_to_list(), None);
+        assert_eq!(next_to_list(&mut tree), None);
     }
 
     #[test]
@@ -312,9 +358,9 @@ mod tests {
         tree.toggle(root);
         tree.toggle(root);
         assert_eq!(tree.rows()[1].toggle, Toggle::Closed);
-        while tree.next_to_list().is_some() {}
+        while next_to_list(&mut tree).is_some() {}
         tree.toggle(a);
-        assert_eq!(tree.next_to_list(), Some(a.to_owned()));
+        assert_eq!(next_to_list(&mut tree), Some(a.to_owned()));
     }
 
     #[test]
@@ -345,28 +391,8 @@ mod tests {
         tree.toggle(root);
         tree.toggle(root);
         tree.toggle(root);
-        assert_eq!(tree.next_to_list(), Some(root.to_owned()));
-        assert_eq!(tree.next_to_list(), None);
-    }
-
-    #[test]
-    fn only_an_open_arrow_turns_down() {
-        assert!((Toggle::Open.angle() - FRAC_PI_2).abs() < f32::EPSILON);
-        assert!(Toggle::Closed.angle().abs() < f32::EPSILON);
-        assert!(Toggle::None.angle().abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn the_root_is_home_and_a_row_is_here_only_in_its_folder() {
-        let mut tree = home();
-        tree.toggle(Path::new("/home/me"));
-        tree.listed(Path::new("/home/me"), &entries(&["a"], &[]));
-        let rows = tree.rows();
-        assert!(rows[0].is_root());
-        assert!(!rows[1].is_root());
-        assert!(rows[1].is_here(Some(Path::new("/home/me/a"))));
-        assert!(!rows[1].is_here(Some(Path::new("/home/me"))));
-        assert!(!rows[1].is_here(None));
+        assert_eq!(next_to_list(&mut tree), Some(root.to_owned()));
+        assert_eq!(next_to_list(&mut tree), None);
     }
 
     #[test]

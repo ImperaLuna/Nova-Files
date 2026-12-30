@@ -15,7 +15,7 @@ mod naming;
 mod own_jobs;
 mod picking;
 mod preview;
-mod rows;
+pub mod rows;
 mod shelf;
 mod turns;
 mod undoing;

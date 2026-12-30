@@ -27,6 +27,7 @@ pub enum From {
     AddressBar,
     Row,
     RowInNewTab,
+    Tree,
 }
 
 pub struct Connecting {
@@ -68,6 +69,10 @@ impl NetworkPart {
 
     pub(crate) fn open_server(&mut self, server: Server, cx: &mut Context<Self>) {
         self.connect_to(Target::Server(server), From::Row, cx);
+    }
+
+    pub(crate) fn connect_for_tree(&mut self, to: Target, cx: &mut Context<Self>) {
+        self.connect_to(to, From::Tree, cx);
     }
 
     fn connect_to(&mut self, to: Target, from: From, cx: &mut Context<Self>) {
@@ -148,6 +153,7 @@ impl NetworkPart {
         };
         let from = connecting.from;
         match result {
+            Ok(_) if from == From::Tree => self.opened_for_tree(connecting.address.to, cx),
             Ok(opened) => {
                 let (at, place) = match opened {
                     Opened::Share(connected) => {

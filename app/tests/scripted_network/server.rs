@@ -1,6 +1,6 @@
 use super::*;
 
-fn with_server(connected: &[&str], kept: &[&str]) -> NetworkEvent {
+pub(super) fn with_server(connected: &[&str], kept: &[&str]) -> NetworkEvent {
     let NetworkEvent::Network(list) = network(connected, kept) else {
         unreachable!()
     };
@@ -14,13 +14,13 @@ fn disconnect_server(anyway: bool) -> NetworkCommand {
     NetworkCommand::Disconnect { target, anyway }
 }
 
-fn checked(name: &str, answers: bool) -> NetworkEvent {
+pub(super) fn checked(name: &str, answers: bool) -> NetworkEvent {
     let share = nas().share(name);
     NetworkEvent::Checked { share, answers }
 }
 
 impl Net<'_> {
-    fn menu_labels(&self) -> Vec<String> {
+    pub(super) fn menu_labels(&self) -> Vec<String> {
         self.view.read_with(self.cx, |view, _| {
             let items = view.menu().into_iter().flat_map(|menu| &menu.items);
             items.map(|item| item.label.to_string()).collect()

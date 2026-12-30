@@ -1,7 +1,7 @@
 use super::*;
 
 impl Core {
-    fn tree_listing(&mut self) -> (ListingId, PathBuf) {
+    pub fn tree_listing(&mut self) -> (ListingId, PathBuf) {
         while self.try_recv().is_some() {}
         assert!(!self.tree_listings.is_empty(), "the tree asked for nothing");
         self.tree_listings.remove(0)
@@ -13,7 +13,7 @@ impl Core {
     }
 }
 
-fn folders(names: &[&str]) -> Arc<[Entry]> {
+pub fn folders(names: &[&str]) -> Arc<[Entry]> {
     names
         .iter()
         .zip(0..)
@@ -132,4 +132,27 @@ fn a_click_just_right_of_the_arrow_still_opens_the_branch(cx: &mut TestAppContex
     cx.run_until_parked();
     let (_, asked) = core.tree_listing();
     assert_eq!(asked, Path::new(SHOWN).join("a"));
+}
+
+#[gpui::test]
+fn a_folder_narrowed_to_a_name_keeps_the_others_in_the_tree(cx: &mut TestAppContext) {
+    let (_view, cx, mut core) = tree_opened(cx);
+    let (id, path) = core.tree_listing();
+    core.send_to_tree(Event::FolderListed(Listing {
+        id,
+        path,
+        entries: folders(&["a", "b"]),
+        folders: None,
+    }));
+    cx.run_until_parked();
+    cx.simulate_input("b");
+    cx.run_until_parked();
+    let (id, path) = core.next_listing().unwrap();
+    core.send(Event::FolderListed(Listing {
+        id,
+        path,
+        entries: folders(&["b"]),
+        folders: None,
+    }));
+    assert!(shows(cx, "tree-2"), "a and b are both still there");
 }

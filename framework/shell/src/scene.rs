@@ -8,6 +8,7 @@ pub struct Scene {
     pub selected: usize,
     pub picker: bool,
     pub searching: bool,
+    pub filtering: bool,
     pub showing: Showing,
 }
 
