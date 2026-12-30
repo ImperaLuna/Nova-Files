@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -10,7 +11,7 @@ use zbus::zvariant::ObjectPath;
 
 use super::question::{self, Questions, Stop};
 use super::spec::{Mount, connected, is_of, spec_of};
-use super::{ALL, GVFS, LIST, TRACKER, TRACKER_PATH, reach, settle};
+use super::{ALL, GVFS, Gvfs, LIST, TRACKER, TRACKER_PATH, reach, settle};
 use crate::errors::{NO_SERVICE, named};
 use crate::{Bus, connect_within_timeout};
 
@@ -39,8 +40,8 @@ const CONNECTION_REFUSED: &str = "39";
 const NOTHING_THERE: &str = "No such file or directory";
 const OTHER_KEY: &str = "Host key verification failed";
 
-pub fn connect(bus: &Bus, share: &Share, ask: Ask) -> Result<Connected, NetworkFailure> {
-    let connected = mount(bus, &Target::Share(share.clone()), ask)?
+pub fn connect(gvfs: &Gvfs, share: &Share, ask: Ask) -> Result<Connected, NetworkFailure> {
+    let connected = mount(gvfs, &Target::Share(share.clone()), ask)?
         .as_ref()
         .and_then(connected)
         .ok_or_else(|| NetworkFailure::Failed("GVfs gave it no folder".to_owned()))?;
@@ -48,10 +49,14 @@ pub fn connect(bus: &Bus, share: &Share, ask: Ask) -> Result<Connected, NetworkF
     Ok(connected)
 }
 
-pub fn mount(bus: &Bus, to: &Target, ask: Ask) -> Result<Option<Mount>, NetworkFailure> {
+pub fn mount(gvfs: &Gvfs, to: &Target, ask: Ask) -> Result<Option<Mount>, NetworkFailure> {
     let stopped = Arc::new(Mutex::new(None));
-    let questions = Questions::new(to.server(), Arc::clone(&ask), Arc::clone(&stopped));
-    let connection = connect_within_timeout(bus.clone(), move |builder| {
+    let questions = Questions::new(
+        (to.server(), gvfs.ssh.clone()),
+        Arc::clone(&ask),
+        Arc::clone(&stopped),
+    );
+    let connection = connect_within_timeout(gvfs.bus.clone(), move |builder| {
         builder
             .method_timeout(CONNECT_TIMEOUT)
             .serve_at(question::PATH, questions)
@@ -72,23 +77,37 @@ pub fn mount(bus: &Bus, to: &Target, ask: Ask) -> Result<Option<Mount>, NetworkF
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         return match stopped {
-            Some(Stop::KeySaved) => mount(bus, to, only_once(ask)),
+            Some(Stop::KeySaved) => mount_with_key_saved(gvfs, to, ask),
             Some(Stop::Failed(failure)) => Err(failure),
             None => Err(failure(&error, to)),
         };
     }
-    find(bus, to)
+    find(&gvfs.bus, to)
 }
 
 pub fn disconnect(bus: &Bus, share: &Share) -> Result<(), NetworkFailure> {
     unmount(bus, &Target::Share(share.clone()))
 }
 
-fn only_once(ask: Ask) -> Ask {
-    Arc::new(move |asked| match asked {
-        Asked::Key { .. } => Answer::GiveUp,
+fn mount_with_key_saved(
+    gvfs: &Gvfs,
+    to: &Target,
+    ask: Ask,
+) -> Result<Option<Mount>, NetworkFailure> {
+    let asked_again = Arc::new(AtomicBool::new(false));
+    let again = Arc::clone(&asked_again);
+    let only_logins: Ask = Arc::new(move |asked| match asked {
+        Asked::Key { .. } => {
+            again.store(true, Ordering::SeqCst);
+            Answer::GiveUp
+        }
         Asked::Login(_) => ask(asked),
-    })
+    });
+    let mounted = mount(gvfs, to, only_logins);
+    if asked_again.load(Ordering::SeqCst) {
+        return Err(NetworkFailure::Failed("ssh doesn't keep keys".to_owned()));
+    }
+    mounted
 }
 
 pub fn unmount(bus: &Bus, to: &Target) -> Result<(), NetworkFailure> {

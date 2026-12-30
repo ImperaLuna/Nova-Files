@@ -28,6 +28,8 @@ const EVERYONES: &str = "globalknownhostsfile";
 const ALIAS: &str = "hostkeyalias";
 const HOST: &str = "hostname";
 const PORT: &str = "port";
+const NO_FILE: &str = "none";
+const BEFORE_ADDRESS: &str = " (";
 const COMMENT: char = '#';
 const MARKED: char = '@';
 const MOST_OUTPUT: u64 = 64 * 1024;
@@ -50,56 +52,114 @@ pub struct NewKey {
     known_hosts: PathBuf,
 }
 
-type Tools<'a> = (&'a Path, &'a Path);
-
-const TOOLS: (&str, &str) = (SSH, KEYGEN);
-
-pub fn read(server: &Server) -> Option<NewKey> {
-    read_with((Path::new(TOOLS.0), Path::new(TOOLS.1)), server)
+#[derive(Debug, Clone)]
+pub struct SshTools {
+    pub ssh: PathBuf,
+    pub keygen: PathBuf,
 }
 
-pub fn is_known(server: &Server) -> bool {
-    is_known_with((Path::new(TOOLS.0), Path::new(TOOLS.1)), server)
+impl Default for SshTools {
+    fn default() -> Self {
+        Self {
+            ssh: SSH.into(),
+            keygen: KEYGEN.into(),
+        }
+    }
 }
 
-fn read_with((ssh, keygen): Tools<'_>, server: &Server) -> Option<NewKey> {
-    let folder = Folder::new().ok()?;
-    let file = folder.0.join(FILE);
-    let mut to_file = Command::new(ssh);
-    to_file
-        .args(JUST_THE_KEY)
-        .arg(format!("-oUserKnownHostsFile={}", file.display()));
-    output(at(&mut to_file, server).args(["-s", "--", &server.name, "sftp"]));
-    let lines = fs::read(&file).ok()?;
-    let shown = output(
-        Command::new(keygen)
-            .args(["-l", "-E", "sha256", "-f"])
-            .arg(&file),
-    )?;
-    let known_hosts = Settings::of(ssh, server)?
-        .files(USERS)
-        .next()
-        .filter(|path| path.is_absolute())?;
-    Some(NewKey {
-        fingerprint: fingerprint(&shown)?,
-        lines,
-        known_hosts,
-    })
+pub enum About<'a> {
+    Question(&'a str),
+    Key(&'a NewKey),
 }
 
-fn is_known_with((ssh, keygen): Tools<'_>, server: &Server) -> bool {
-    let Some(settings) = Settings::of(ssh, server) else {
-        return false;
-    };
-    let name = settings.name_in_known_hosts(server);
-    let files = settings.files(USERS).chain(settings.files(EVERYONES));
-    files.filter(|file| file.is_file()).any(|file| {
-        let found = output(Command::new(keygen).args(["-F", &name, "-f"]).arg(file));
-        found
-            .unwrap_or_default()
-            .lines()
-            .any(|line| !line.is_empty() && !line.starts_with(COMMENT) && !line.starts_with(MARKED))
-    })
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Known {
+    Never,
+    ByAnotherKey,
+    AsksAboutAnotherHost,
+    CantTell,
+}
+
+impl SshTools {
+    pub fn known(&self, server: &Server, about: &About<'_>) -> Known {
+        self.look_up(server, about).unwrap_or(Known::CantTell)
+    }
+
+    pub fn read(&self, server: &Server) -> Option<NewKey> {
+        let folder = Folder::new().ok()?;
+        let file = folder.0.join(FILE);
+        let mut to_file = Command::new(&self.ssh);
+        to_file
+            .args(JUST_THE_KEY)
+            .arg(format!("-oUserKnownHostsFile={}", file.display()));
+        output(at(&mut to_file, server).args(["-s", "--", &server.name, "sftp"]));
+        let lines = fs::read(&file).ok()?;
+        let shown = output(
+            Command::new(&self.keygen)
+                .args(["-l", "-E", "sha256", "-f"])
+                .arg(&file),
+        )?;
+        let known_hosts = Settings::of(&self.ssh, server)?
+            .files(USERS)
+            .next()
+            .filter(|path| path.is_absolute())?;
+        Some(NewKey {
+            fingerprint: fingerprint(&shown)?,
+            lines,
+            known_hosts,
+        })
+    }
+
+    fn look_up(&self, server: &Server, about: &About<'_>) -> Option<Known> {
+        let settings = Settings::of(&self.ssh, server)?;
+        settings.value(HOST)?;
+        let name = settings.name_in_known_hosts(server);
+        if let About::Question(question) = about
+            && !is_about(question, &name)
+        {
+            return Some(Known::AsksAboutAnotherHost);
+        }
+        for file in settings.files(USERS).chain(settings.files(EVERYONES)) {
+            if file == Path::new(NO_FILE) {
+                continue;
+            }
+            if !file.is_absolute() {
+                return None;
+            }
+            if !file.is_file() {
+                continue;
+            }
+            let found = output(
+                Command::new(&self.keygen)
+                    .args(["-F", &name, "-f"])
+                    .arg(&file),
+            )?;
+            let mut keys = found
+                .lines()
+                .filter(|line| !line.is_empty() && !line.starts_with([COMMENT, MARKED]))
+                .filter_map(|line| line.split_once(' '))
+                .map(|(_, key)| key)
+                .peekable();
+            if keys.peek().is_none() {
+                continue;
+            }
+            let by_this_one = matches!(about, About::Key(new) if keys.any(|key| new.is(key)));
+            return Some(if by_this_one {
+                Known::AsksAboutAnotherHost
+            } else {
+                Known::ByAnotherKey
+            });
+        }
+        Some(Known::Never)
+    }
+}
+
+fn is_about(question: &str, name: &str) -> bool {
+    let question = question.to_lowercase();
+    let part_of_a_name = |letter: char| letter.is_alphanumeric() || "-._[:".contains(letter);
+    question
+        .match_indices(&format!("{name}{BEFORE_ADDRESS}"))
+        .any(|(at, _)| !question[..at].ends_with(part_of_a_name))
 }
 
 struct Settings(String);
@@ -168,6 +228,14 @@ fn output(command: &mut Command) -> Option<String> {
 }
 
 impl NewKey {
+    fn is(&self, key: &str) -> bool {
+        let lines = String::from_utf8_lossy(&self.lines);
+        lines
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .any(|(_, own)| own == key)
+    }
+
     pub fn save(&self) -> io::Result<()> {
         if let Some(folder) = self.known_hosts.parent() {
             DirBuilder::new()
@@ -248,7 +316,7 @@ mod tests {
         );
         let keygen = script(&folder, "ssh-keygen", &format!("echo '{SHOWN}'"));
         let pi = Server::new(Scheme::Sftp, "pi", Some(2222), Some("me"));
-        let key = read_with((&ssh, &keygen), &pi).unwrap();
+        let key = SshTools { ssh, keygen }.read(&pi).unwrap();
         assert_eq!(Some(key.fingerprint.clone()), fingerprint(SHOWN));
         let log = fs::read_to_string(folder.join("log")).unwrap();
         for line in log.lines() {
@@ -273,8 +341,10 @@ mod tests {
         let folder = TestFolder::new("host-key-none");
         let nothing = script(&folder, "ssh", "exit 255");
         let pi = Server::new(Scheme::Sftp, "pi", None, None);
-        assert_eq!(read_with((&nothing, &nothing), &pi), None);
-        assert_eq!(read_with((&folder.join("no"), &nothing), &pi), None);
+        for ssh in [nothing.clone(), folder.join("no")] {
+            let keygen = nothing.clone();
+            assert_eq!(SshTools { ssh, keygen }.read(&pi), None);
+        }
     }
 
     #[test]
@@ -296,11 +366,44 @@ mod tests {
         let pi = Server::new(Scheme::Sftp, "pi", None, None);
         let at_port = "hostname 10.0.0.7\\nport 2222\\n";
         let line = "# Host found: line 1\\n[10.0.0.7]:2222 ssh-rsa AAAA\\n";
-        assert!(is_known_with((&ssh(at_port), &keygen(line)), &pi));
+        let asked = "Verifying the identity of “[10.0.0.7]:2222 ([10.0.0.7]:2222)” failed";
+        let known = |settings: &str, found: &str, asked: &str| {
+            let tools = SshTools {
+                ssh: ssh(settings),
+                keygen: keygen(found),
+            };
+            tools.look_up(&pi, &About::Question(asked))
+        };
+        assert_eq!(known(at_port, line, asked), Some(Known::ByAnotherKey));
         let rule = "# Host found: line 1 CA\\n@cert-authority * ssh-rsa AAAA\\n";
-        assert!(!is_known_with((&ssh(at_port), &keygen(rule)), &pi));
+        assert_eq!(known(at_port, rule, asked), Some(Known::Never));
+        assert_eq!(known(at_port, "", asked), Some(Known::Never));
         let alias = "hostname 10.0.0.7\\nport 2222\\nhostkeyalias pi\\n";
-        assert!(!is_known_with((&ssh(alias), &keygen(line)), &pi));
-        assert!(!is_known_with((&ssh(at_port), &keygen("")), &pi));
+        let by_alias = "identity of “pi (10.0.0.7)” failed";
+        assert_eq!(known(alias, line, by_alias), Some(Known::Never));
+        for jump in [
+            "identity of “bastion (10.0.0.1)” failed",
+            "“old-pi (10.0.0.1)”",
+        ] {
+            let about = known(alias, line, jump);
+            assert_eq!(about, Some(Known::AsksAboutAnotherHost), "{jump}");
+        }
+        let met = |key: &str| {
+            let new = NewKey {
+                fingerprint: String::new(),
+                lines: format!("[10.0.0.7]:2222 {key}\n").into_bytes(),
+                known_hosts: PathBuf::new(),
+            };
+            let tools = SshTools {
+                ssh: ssh(at_port),
+                keygen: keygen(line),
+            };
+            tools.look_up(&pi, &About::Key(&new))
+        };
+        assert_eq!(met("ssh-ed25519 BBBB"), Some(Known::ByAnotherKey));
+        assert_eq!(met("ssh-rsa AAAA"), Some(Known::AsksAboutAnotherHost));
+        assert_eq!(known("", line, asked), None, "no settings");
+        let spaced = "hostname 10.0.0.7\\nport 2222\\nglobalknownhostsfile /a b/known\\n";
+        assert_eq!(known(spaced, "", asked), None, "a path cut at its space");
     }
 }

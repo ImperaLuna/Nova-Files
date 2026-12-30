@@ -8,8 +8,8 @@ use zbus::interface;
 use zbus::zvariant::{OwnedValue, Value};
 
 use super::mount::{self, MOUNT};
-use super::reach;
 use super::spec::{Mount, TOP, ended, text_bytes};
+use super::{Gvfs, reach};
 use crate::{Bus, connect_within_timeout};
 
 const PATH: &str = "/io/github/ImperaLuna/NovaFiles/NetworkShares";
@@ -62,8 +62,8 @@ fn share_named(info: &Info) -> Option<String> {
     String::from_utf8(text_bytes(&name).to_vec()).ok()
 }
 
-pub fn list(bus: &Bus, server: &Server, ask: Ask) -> Result<Vec<String>, NetworkFailure> {
-    let to = Target::Server(server.clone());
+pub fn list(gvfs: &Gvfs, server: &Server, ask: Ask) -> Result<Vec<String>, NetworkFailure> {
+    let (bus, to) = (&gvfs.bus, Target::Server(server.clone()));
     if let Some(mounted) = mount::find(bus, &to)? {
         let names = names(bus, &mounted, &to)?;
         if !names.is_empty() {
@@ -76,7 +76,7 @@ pub fn list(bus: &Bus, server: &Server, ask: Ask) -> Result<Vec<String>, Network
         }
         mount::unmount(bus, &to)?;
     }
-    let mounted = mount::mount(bus, &to, ask)?
+    let mounted = mount::mount(gvfs, &to, ask)?
         .ok_or_else(|| NetworkFailure::Failed("GVfs gave no list".to_owned()))?;
     names(bus, &mounted, &to)
 }

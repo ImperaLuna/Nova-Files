@@ -10,7 +10,8 @@ use futures::channel::oneshot;
 use nova_files_network_api::{Answer, Ask, Asked, LoginAsked, NetworkFailure, Scheme, Server};
 use zbus::interface;
 
-use super::{host_key, reach};
+use super::host_key::{About, Known, SshTools};
+use super::reach;
 
 pub const PATH: &str = "/io/github/ImperaLuna/NovaFiles/NetworkLogin";
 const THREAD: &str = "nova-files-dbus-login";
@@ -39,15 +40,17 @@ pub struct Questions {
 #[derive(Clone)]
 struct Asker {
     server: Server,
+    ssh: SshTools,
     ask: Ask,
     stopped: Stopped,
 }
 
 impl Questions {
-    pub const fn new(server: Server, ask: Ask, stopped: Stopped) -> Self {
+    pub fn new((server, ssh): (Server, SshTools), ask: Ask, stopped: Stopped) -> Self {
         Self {
             asker: Asker {
                 server,
+                ssh,
                 ask,
                 stopped,
             },
@@ -130,21 +133,36 @@ impl Asker {
 
     fn trusts(&self, message: &str) -> bool {
         let shown = fingerprint(message);
-        let new_server = shown.is_some() || NOT_READ.iter().any(|mark| message.contains(mark));
-        if !new_server || host_key::is_known(&self.server) {
-            self.stop(Stop::Failed(NetworkFailure::KeyChanged));
+        let not_read = NOT_READ.iter().any(|mark| message.contains(mark));
+        let new = if shown.is_none() && not_read {
+            let Some(key) = self.ssh.read(&self.server) else {
+                self.stop(Stop::Failed(failed("the server's key can't be read")));
+                return false;
+            };
+            Some(key)
+        } else {
+            None
+        };
+        let known = match (&new, &shown) {
+            (Some(key), _) => self.ssh.known(&self.server, &About::Key(key)),
+            (None, Some(_)) => self.ssh.known(&self.server, &About::Question(message)),
+            (None, None) => Known::ByAnotherKey,
+        };
+        let refused = match known {
+            Known::Never => None,
+            Known::ByAnotherKey => Some(NetworkFailure::KeyChanged),
+            Known::AsksAboutAnotherHost => Some(failed("a host on the way isn't known to ssh")),
+            Known::CantTell => Some(failed("ssh can't say whether the server is known")),
+        };
+        if let Some(failure) = refused {
+            self.stop(Stop::Failed(failure));
             return false;
         }
-        let (shown, new) = if let Some(shown) = shown {
-            (shown, None)
-        } else if let Some(key) = host_key::read(&self.server) {
-            (key.fingerprint.clone(), Some(key))
-        } else {
-            let words = "the server's key can't be read".to_owned();
-            self.stop(Stop::Failed(NetworkFailure::Failed(words)));
+        let fingerprint = new.as_ref().map(|key| key.fingerprint.clone()).or(shown);
+        let Some(fingerprint) = fingerprint else {
             return false;
         };
-        if (self.ask)(Asked::Key { fingerprint: shown }) != Answer::Trust {
+        if (self.ask)(Asked::Key { fingerprint }) != Answer::Trust {
             self.stop(Stop::Failed(NetworkFailure::Cancelled));
             return false;
         }
@@ -170,6 +188,10 @@ async fn on_a_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'stati
         .spawn(move || sender.send(work()).ok())
         .ok()?;
     done.await.ok()
+}
+
+fn failed(words: &str) -> NetworkFailure {
+    NetworkFailure::Failed(words.to_owned())
 }
 
 fn last_line(message: &str) -> String {

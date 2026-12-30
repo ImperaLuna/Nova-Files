@@ -16,6 +16,8 @@ use zbus::names::BusName;
 use zbus::proxy::CacheProperties;
 use zbus::{MatchRule, MessageStream, Proxy};
 
+pub use host_key::SshTools;
+
 use crate::{Bus, connect_within_timeout};
 use spec::{Mount, connected};
 
@@ -32,11 +34,16 @@ type Seen = dyn Fn(Vec<Connected>) + Send + Sync;
 
 pub struct Gvfs {
     bus: Bus,
+    ssh: SshTools,
 }
 
 impl Gvfs {
-    pub const fn new(bus: Bus) -> Self {
-        Self { bus }
+    pub fn new(bus: Bus) -> Self {
+        Self::with_ssh(bus, SshTools::default())
+    }
+
+    pub const fn with_ssh(bus: Bus, ssh: SshTools) -> Self {
+        Self { bus, ssh }
     }
 }
 
@@ -55,11 +62,11 @@ impl NetworkService for Gvfs {
     }
 
     fn connect(&self, share: &Share, ask: Ask) -> Result<Connected, NetworkFailure> {
-        mount::connect(&self.bus, share, ask)
+        mount::connect(self, share, ask)
     }
 
     fn shares(&self, server: &Server, ask: Ask) -> Result<Vec<String>, NetworkFailure> {
-        shares::list(&self.bus, server, ask)
+        shares::list(self, server, ask)
     }
 
     fn disconnect(&self, share: &Share) -> Result<(), NetworkFailure> {

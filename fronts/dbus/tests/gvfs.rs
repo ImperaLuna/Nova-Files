@@ -11,13 +11,14 @@
 use std::collections::HashMap;
 use std::fs;
 use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use nova_files_api::Password;
-use nova_files_dbus::{GVFS, GVFS_PATH, Gvfs};
+use nova_files_dbus::{GVFS, GVFS_PATH, Gvfs, SshTools};
 use nova_files_network_api::{
     Answer, Ask, Asked, Connected, Login, LoginAsked, NetworkFailure, NetworkService as _, Scheme,
     Server, Share,
@@ -231,7 +232,8 @@ fn mount(owner: &str, folder: &Path, items: Items) -> Mount {
     )
 }
 
-const PRINT: &str = "The identity sent by the remote computer is “SHA256:q7V/+0=”. If you";
+const PRINT: &str = "Verifying the identity of “10.0.0.7 (10.0.0.7)” failed.\n\n\
+    The identity sent by the remote computer is “SHA256:q7V/+0=”. If you";
 const CODE: &str = "Enter verification code for me on pi";
 
 impl Tracker {
@@ -467,6 +469,25 @@ fn a_server_lists_its_shares_and_logs_in_only_the_first_time() {
     );
 }
 
+fn ssh_that_knows_nobody() -> TestFolder {
+    let tools = TestFolder::new("gvfs-ssh");
+    let ssh = "echo 'hostname 10.0.0.7'; echo 'port 22'";
+    for (name, does) in [("ssh", ssh), ("ssh-keygen", "exit 1")] {
+        let path = tools.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{does}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    tools
+}
+
+fn sftp(bus: &PrivateBus, tools: &TestFolder) -> Gvfs {
+    let ssh = SshTools {
+        ssh: tools.join("ssh"),
+        keygen: tools.join("ssh-keygen"),
+    };
+    Gvfs::with_ssh(bus.bus(), ssh)
+}
+
 fn pi(name: &str) -> Share {
     Server::new(Scheme::Sftp, name, None, None).share("")
 }
@@ -475,10 +496,11 @@ fn pi(name: &str) -> Share {
 fn an_sftp_server_opens_at_home_once_its_key_is_trusted_and_its_question_answered() {
     let bus = PrivateBus::start();
     let gvfs = StandIn::start(&bus);
+    let tools = ssh_that_knows_nobody();
     let (ask, asked) = answering(vec![Answer::Trust, login("", "123456", false)]);
     let share = pi("Pi");
     assert_eq!(
-        Gvfs::new(bus.bus()).connect(&share, ask),
+        sftp(&bus, &tools).connect(&share, ask),
         Ok(connected(&share, gvfs.folder("Pi"), "home/me"))
     );
     let fingerprint = "SHA256:q7V/+0=".to_owned();
@@ -495,7 +517,8 @@ fn an_sftp_server_opens_at_home_once_its_key_is_trusted_and_its_question_answere
 fn a_changed_key_is_refused_and_each_failure_is_told_apart() {
     let bus = PrivateBus::start();
     let _gvfs = StandIn::start(&bus);
-    let service = Gvfs::new(bus.bus());
+    let tools = ssh_that_knows_nobody();
+    let service = sftp(&bus, &tools);
     for (host, failure) in [
         ("changed", NetworkFailure::KeyChanged),
         ("moved", NetworkFailure::KeyChanged),
