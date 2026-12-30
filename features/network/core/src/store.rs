@@ -13,7 +13,7 @@ use nova_files_network_api::{
     NetworkList, NetworkService, Opened, Scheme, Server, Share, Target,
 };
 
-use crate::attempt::{Asking, Attempt, Events, Next, Tried};
+use crate::attempt::{About, Asking, Attempt, Events, Next, Tried};
 use crate::kept::Kept;
 use nova_files_transfer_api::items_in;
 
@@ -403,7 +403,7 @@ impl Connecting {
     fn answer(&self, asked: &Asked, tried: &Mutex<Tried>) -> Answer {
         match asked {
             Asked::Login(asked) => self.login(asked, tried),
-            Asked::Key { fingerprint } => self.ask(&|id| Event::KeyUnknown {
+            Asked::Key { fingerprint } => self.ask(About::Key, &|id| Event::KeyUnknown {
                 id,
                 fingerprint: fingerprint.clone(),
             }),
@@ -427,25 +427,28 @@ impl Connecting {
             }
             Next::Ask { again } => again,
         };
-        let answer = self.ask(&|id| Event::LoginNeeded {
+        let answer = self.ask(About::Login, &|id| Event::LoginNeeded {
             id,
             asked: asked.clone(),
             again,
         });
-        if let Answer::Login(login) = &answer {
+        let is_code = asked.question.is_some() && !asked.can_remember;
+        if let Answer::Login(login) = &answer
+            && !is_code
+        {
             lock(tried).typed = Some(login.clone());
         }
         answer
     }
 
-    fn ask(&self, needed: &dyn Fn(ConnectId) -> Event) -> Answer {
-        self.asked(needed).unwrap_or(Answer::GiveUp)
+    fn ask(&self, about: About, needed: &dyn Fn(ConnectId) -> Event) -> Answer {
+        self.asked(about, needed).unwrap_or(Answer::GiveUp)
     }
 
-    fn asked(&self, needed: &dyn Fn(ConnectId) -> Event) -> Option<Answer> {
+    fn asked(&self, about: About, needed: &dyn Fn(ConnectId) -> Event) -> Option<Answer> {
         loop {
             let shared = self.shared.upgrade()?;
-            let (asking, events, answered) = lock(&shared).attempt(&self.to)?.ask()?;
+            let (asking, events, answered) = lock(&shared).attempt(&self.to)?.ask(about)?;
             drop(shared);
             if events.deliver(needed(asking.1)).is_err() {
                 self.lose(asking);

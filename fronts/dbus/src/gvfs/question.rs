@@ -63,7 +63,7 @@ type ChoiceReply = (bool, bool, u32);
 const YES: ChoiceReply = (true, false, 0);
 const NO: ChoiceReply = (true, true, 1);
 const FINGERPRINT: &str = "SHA256:";
-const NOT_READ: &str = "???";
+const NOT_READ: [&str; 2] = ["???", "MD5:"];
 
 #[interface(name = "org.gtk.vfs.MountOperation")]
 impl Questions {
@@ -85,7 +85,12 @@ impl Questions {
         };
         let person = self.asker.clone();
         let answer = on_a_thread(move || person.answer(asked)).await;
-        reply(answer.unwrap_or(Answer::GiveUp))
+        let named = match self.asker.server.scheme {
+            Scheme::Smb => Named::WithDomain,
+            Scheme::Sftp if asks_one_thing => Named::Unchanged,
+            Scheme::Sftp => Named::Whole,
+        };
+        reply(answer.unwrap_or(Answer::GiveUp), named)
     }
 
     async fn ask_question(&self, message: String, _choices: Vec<String>) -> ChoiceReply {
@@ -124,11 +129,14 @@ impl Asker {
     }
 
     fn trusts(&self, message: &str) -> bool {
-        let (shown, new) = if let Some(shown) = fingerprint(message) {
-            (shown, None)
-        } else if !message.contains(NOT_READ) {
+        let shown = fingerprint(message);
+        let new_server = shown.is_some() || NOT_READ.iter().any(|mark| message.contains(mark));
+        if !new_server || host_key::is_known(&self.server) {
             self.stop(Stop::Failed(NetworkFailure::KeyChanged));
             return false;
+        }
+        let (shown, new) = if let Some(shown) = shown {
+            (shown, None)
         } else if let Some(key) = host_key::read(&self.server) {
             (key.fingerprint.clone(), Some(key))
         } else {
@@ -179,7 +187,16 @@ pub fn fingerprint(message: &str) -> Option<String> {
     (!hash.is_empty()).then(|| format!("{FINGERPRINT}{hash}"))
 }
 
-fn reply(answer: Answer) -> PasswordReply {
+// GVfs takes an empty name as the one it asked with.
+// https://gitlab.gnome.org/GNOME/gvfs/-/blob/1.62.0/daemon/gmountsource.c
+#[derive(Debug, Clone, Copy)]
+enum Named {
+    WithDomain,
+    Whole,
+    Unchanged,
+}
+
+fn reply(answer: Answer, named: Named) -> PasswordReply {
     let nothing = String::new;
     match answer {
         Answer::GiveUp | Answer::Trust => (
@@ -201,10 +218,12 @@ fn reply(answer: Answer) -> PasswordReply {
             SAVE_NEVER,
         ),
         Answer::Login(login) => {
-            let (domain, name) = login
-                .name
-                .split_once(DOMAIN_END)
-                .unwrap_or(("", &login.name));
+            let split = login.name.split_once(DOMAIN_END);
+            let (domain, name) = match named {
+                Named::WithDomain => split.unwrap_or(("", &login.name)),
+                Named::Whole => ("", login.name.as_str()),
+                Named::Unchanged => ("", ""),
+            };
             let save = if login.remember {
                 SAVE_PERMANENTLY
             } else {
@@ -235,21 +254,24 @@ mod tests {
     fn a_name_with_a_domain_is_split_and_only_a_remembered_login_is_saved() {
         let text = str::to_owned;
         assert_eq!(
-            reply(login("WORK\\me", true)),
+            reply(login("WORK\\me", true), Named::WithDomain),
             (true, false, text("pw"), text("me"), text("WORK"), false, 2)
         );
         assert_eq!(
-            reply(login("me", false)),
+            reply(login("me", false), Named::WithDomain),
             (true, false, text("pw"), text("me"), text(""), false, 0)
         );
+        let sent = |named| reply(login("WORK\\me", false), named).3;
+        assert_eq!(sent(Named::Whole), "WORK\\me", "ssh takes the name whole");
+        assert_eq!(sent(Named::Unchanged), "");
     }
 
     #[test]
     fn a_guest_and_giving_up_send_no_password() {
-        let (handled, aborted, password, _, _, guest, _) = reply(Answer::Guest);
+        let (handled, aborted, password, _, _, guest, _) = reply(Answer::Guest, Named::WithDomain);
         assert_eq!((handled, aborted, guest), (true, false, true));
         assert_eq!(password, "");
-        let (handled, aborted, ..) = reply(Answer::GiveUp);
+        let (handled, aborted, ..) = reply(Answer::GiveUp, Named::WithDomain);
         assert_eq!((handled, aborted), (true, true));
     }
 

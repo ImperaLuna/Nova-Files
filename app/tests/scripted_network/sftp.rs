@@ -139,3 +139,14 @@ fn a_server_that_goes_away_is_said_and_reconnect_opens_the_same_folder(cx: &mut 
     net.arrive("/net/pi/srv");
     assert_eq!(net.says(), None);
 }
+
+#[gpui::test]
+fn a_login_asked_after_the_key_takes_its_place(cx: &mut TestAppContext) {
+    let mut net = Net::open(cx, network(&[], &[]));
+    let id = net.dial("sftp://pi");
+    let fingerprint = PRINT.to_owned();
+    net.tell(NetworkEvent::KeyUnknown { id, fingerprint });
+    net.ask_login(id, false);
+    assert_eq!(net.says().as_deref(), Some("pi: needs a login"));
+    assert!(net.drawn("login-password") && !net.drawn("island-trust"));
+}

@@ -11,7 +11,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use std::{env, process, thread};
 
-use nova_files_network_api::Server;
+use nova_files_network_api::{Scheme, Server};
 
 use super::question::fingerprint;
 
@@ -23,7 +23,14 @@ const PRIVATE_FOLDER: u32 = 0o700;
 const PRIVATE_FILE: u32 = 0o600;
 const FOLDER: &str = "nova-files-key";
 const FILE: &str = "known";
-const KNOWN_HOSTS: &str = "userknownhostsfile ";
+const USERS: &str = "userknownhostsfile";
+const EVERYONES: &str = "globalknownhostsfile";
+const ALIAS: &str = "hostkeyalias";
+const HOST: &str = "hostname";
+const PORT: &str = "port";
+const COMMENT: char = '#';
+const MARKED: char = '@';
+const MOST_OUTPUT: u64 = 64 * 1024;
 const LINE_END: u8 = b'\n';
 
 const JUST_THE_KEY: [&str; 7] = [
@@ -43,11 +50,19 @@ pub struct NewKey {
     known_hosts: PathBuf,
 }
 
+type Tools<'a> = (&'a Path, &'a Path);
+
+const TOOLS: (&str, &str) = (SSH, KEYGEN);
+
 pub fn read(server: &Server) -> Option<NewKey> {
-    read_with((Path::new(SSH), Path::new(KEYGEN)), server)
+    read_with((Path::new(TOOLS.0), Path::new(TOOLS.1)), server)
 }
 
-fn read_with((ssh, keygen): (&Path, &Path), server: &Server) -> Option<NewKey> {
+pub fn is_known(server: &Server) -> bool {
+    is_known_with((Path::new(TOOLS.0), Path::new(TOOLS.1)), server)
+}
+
+fn read_with((ssh, keygen): Tools<'_>, server: &Server) -> Option<NewKey> {
     let folder = Folder::new().ok()?;
     let file = folder.0.join(FILE);
     let mut to_file = Command::new(ssh);
@@ -61,19 +76,62 @@ fn read_with((ssh, keygen): (&Path, &Path), server: &Server) -> Option<NewKey> {
             .args(["-l", "-E", "sha256", "-f"])
             .arg(&file),
     )?;
-    let settings = output(at(&mut Command::new(ssh), server).args(["-G", "--", &server.name]))?;
-    let known_hosts = settings
-        .lines()
-        .find_map(|line| line.strip_prefix(KNOWN_HOSTS))?
-        .split_whitespace()
+    let known_hosts = Settings::of(ssh, server)?
+        .files(USERS)
         .next()
-        .map(PathBuf::from)
         .filter(|path| path.is_absolute())?;
     Some(NewKey {
         fingerprint: fingerprint(&shown)?,
         lines,
         known_hosts,
     })
+}
+
+fn is_known_with((ssh, keygen): Tools<'_>, server: &Server) -> bool {
+    let Some(settings) = Settings::of(ssh, server) else {
+        return false;
+    };
+    let name = settings.name_in_known_hosts(server);
+    let files = settings.files(USERS).chain(settings.files(EVERYONES));
+    files.filter(|file| file.is_file()).any(|file| {
+        let found = output(Command::new(keygen).args(["-F", &name, "-f"]).arg(file));
+        found
+            .unwrap_or_default()
+            .lines()
+            .any(|line| !line.is_empty() && !line.starts_with(COMMENT) && !line.starts_with(MARKED))
+    })
+}
+
+struct Settings(String);
+
+impl Settings {
+    fn of(ssh: &Path, server: &Server) -> Option<Self> {
+        output(at(&mut Command::new(ssh), server).args(["-G", "--", &server.name])).map(Self)
+    }
+
+    fn value(&self, wanted: &str) -> Option<&str> {
+        self.0.lines().find_map(|line| {
+            let (key, value) = line.split_once(' ')?;
+            (key == wanted).then_some(value)
+        })
+    }
+
+    fn files(&self, wanted: &str) -> impl Iterator<Item = PathBuf> + '_ {
+        let files = self.value(wanted).unwrap_or_default();
+        files.split_whitespace().map(PathBuf::from)
+    }
+
+    fn name_in_known_hosts(&self, server: &Server) -> String {
+        if let Some(alias) = self.value(ALIAS) {
+            return alias.to_lowercase();
+        }
+        let host = self.value(HOST).unwrap_or(&server.name).to_lowercase();
+        let usual = Scheme::Sftp.port().to_string();
+        match self.value(PORT) {
+            Some(port) if port != usual => format!("[{host}]:{port}"),
+            _ => host,
+        }
+    }
 }
 
 fn at<'a>(command: &'a mut Command, server: &Server) -> &'a mut Command {
@@ -94,7 +152,7 @@ fn output(command: &mut Command) -> Option<String> {
         .spawn()
         .inspect_err(|error| log::warn!("can't ask ssh for a server's key: {error}"))
         .ok()?;
-    let mut stdout = child.stdout.take()?;
+    let mut stdout = child.stdout.take()?.take(MOST_OUTPUT);
     let (sender, read) = mpsc::channel();
     let reader = thread::Builder::new()
         .name(THREAD.to_owned())
@@ -104,9 +162,7 @@ fn output(command: &mut Command) -> Option<String> {
             sender.send(all.map(|_| text)).ok();
         });
     let text = reader.ok().and_then(|_| read.recv_timeout(TIMEOUT).ok());
-    if text.is_none() {
-        child.kill().ok();
-    }
+    child.kill().ok();
     child.wait().ok();
     text?.ok()
 }
@@ -159,7 +215,6 @@ impl Drop for Folder {
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
-    use nova_files_network_api::Scheme;
     use nova_files_test_folder::TestFolder;
 
     use super::*;
@@ -220,5 +275,32 @@ mod tests {
         let pi = Server::new(Scheme::Sftp, "pi", None, None);
         assert_eq!(read_with((&nothing, &nothing), &pi), None);
         assert_eq!(read_with((&folder.join("no"), &nothing), &pi), None);
+    }
+
+    #[test]
+    fn a_server_known_by_any_key_is_known_but_one_a_rule_covers_is_not() {
+        let folder = TestFolder::new("host-key-known");
+        let known = folder.join("known");
+        fs::write(&known, "").unwrap();
+        let ssh = |settings: &str| {
+            let body = format!(
+                "printf '{settings}userknownhostsfile {}\\n'",
+                known.display()
+            );
+            script(&folder, "ssh", &body)
+        };
+        let keygen = |found: &str| {
+            let body = format!("[ \"$2\" = '[10.0.0.7]:2222' ] && printf '{found}'");
+            script(&folder, "ssh-keygen", &body)
+        };
+        let pi = Server::new(Scheme::Sftp, "pi", None, None);
+        let at_port = "hostname 10.0.0.7\\nport 2222\\n";
+        let line = "# Host found: line 1\\n[10.0.0.7]:2222 ssh-rsa AAAA\\n";
+        assert!(is_known_with((&ssh(at_port), &keygen(line)), &pi));
+        let rule = "# Host found: line 1 CA\\n@cert-authority * ssh-rsa AAAA\\n";
+        assert!(!is_known_with((&ssh(at_port), &keygen(rule)), &pi));
+        let alias = "hostname 10.0.0.7\\nport 2222\\nhostkeyalias pi\\n";
+        assert!(!is_known_with((&ssh(alias), &keygen(line)), &pi));
+        assert!(!is_known_with((&ssh(at_port), &keygen("")), &pi));
     }
 }

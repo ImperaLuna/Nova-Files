@@ -1,7 +1,9 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use nova_files_network_api::{Ask, Connected, NetworkFailure, Scheme, Share, Target};
+use nova_files_network_api::{
+    Answer, Ask, Asked, Connected, NetworkFailure, Scheme, Share, Target,
+};
 use zbus::blocking::{Connection, Proxy, proxy};
 use zbus::proxy::CacheProperties;
 use zbus::zvariant::ObjectPath;
@@ -70,7 +72,7 @@ pub fn mount(bus: &Bus, to: &Target, ask: Ask) -> Result<Option<Mount>, NetworkF
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         return match stopped {
-            Some(Stop::KeySaved) => mount(bus, to, ask),
+            Some(Stop::KeySaved) => mount(bus, to, only_once(ask)),
             Some(Stop::Failed(failure)) => Err(failure),
             None => Err(failure(&error, to)),
         };
@@ -80,6 +82,13 @@ pub fn mount(bus: &Bus, to: &Target, ask: Ask) -> Result<Option<Mount>, NetworkF
 
 pub fn disconnect(bus: &Bus, share: &Share) -> Result<(), NetworkFailure> {
     unmount(bus, &Target::Share(share.clone()))
+}
+
+fn only_once(ask: Ask) -> Ask {
+    Arc::new(move |asked| match asked {
+        Asked::Key { .. } => Answer::GiveUp,
+        Asked::Login(_) => ask(asked),
+    })
 }
 
 pub fn unmount(bus: &Bus, to: &Target) -> Result<(), NetworkFailure> {

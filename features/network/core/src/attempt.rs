@@ -7,10 +7,26 @@ use nova_files_network_api::{Answer, ConnectId, Login, LoginAsked, Target};
 pub type Asking = (ClientId, ConnectId);
 pub type Events = Arc<dyn EventSink>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum About {
+    Login,
+    Key,
+}
+
+impl About {
+    const fn takes(self, answer: &Answer) -> bool {
+        match answer {
+            Answer::Trust => matches!(self, Self::Key),
+            Answer::Login(_) | Answer::Guest => matches!(self, Self::Login),
+            Answer::GiveUp => true,
+        }
+    }
+}
+
 pub struct Attempt {
     pub to: Target,
     askers: Vec<(Asking, Events)>,
-    question: Option<(Asking, Sender<Answer>)>,
+    question: Option<(Asking, About, Sender<Answer>)>,
     given_up: bool,
 }
 
@@ -31,22 +47,25 @@ impl Attempt {
 
     pub fn leave(&mut self, leaves: impl Fn(Asking) -> bool) {
         self.askers.retain(|(asking, _)| !leaves(*asking));
-        self.question.take_if(|(asking, _)| leaves(*asking));
+        self.question.take_if(|(asking, ..)| leaves(*asking));
     }
 
     pub fn answer(&mut self, asking: Asking, answer: &Answer) {
-        if let Some((_, answers)) = self.question.take_if(|(asked, _)| *asked == asking) {
+        let answered = self
+            .question
+            .take_if(|(asked, about, _)| *asked == asking && about.takes(answer));
+        if let Some((.., answers)) = answered {
             answers.send(answer.clone()).ok();
         }
     }
 
-    pub fn ask(&mut self) -> Option<(Asking, Events, Receiver<Answer>)> {
+    pub fn ask(&mut self, about: About) -> Option<(Asking, Events, Receiver<Answer>)> {
         let Some((asking, events)) = self.askers.last() else {
             self.given_up = true;
             return None;
         };
         let (answers, answered) = mpsc::channel();
-        self.question = Some((*asking, answers));
+        self.question = Some((*asking, about, answers));
         Some((*asking, Arc::clone(events), answered))
     }
 

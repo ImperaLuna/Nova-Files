@@ -558,3 +558,46 @@ fn only_an_sftp_server_that_ends_by_itself_is_lost() {
     scripted.report(Vec::new());
     assert_eq!(client.list().lost, std::slice::from_ref(&pi));
 }
+
+#[test]
+fn remember_holds_when_a_code_follows_the_password() {
+    let (store, _) = store(Box::new(|_, ask| {
+        ask(Asked::Login(asked_plainly()));
+        let code = LoginAsked {
+            question: Some("Code".to_owned()),
+            can_remember: false,
+            ..asked_plainly()
+        };
+        ask(Asked::Login(code));
+        Ok(folder("pi"))
+    }));
+    let client = Client::new();
+    store.listen(ME, &client.events).unwrap();
+    client.list();
+    let pi = Server::new(Scheme::Sftp, "pi", None, None).share("");
+    let to = Target::Share(pi.clone());
+    store.connect((ME, FIRST), &client.events, &to).unwrap();
+    asks(&client);
+    store.answer((ME, FIRST), &Answer::Login(login("pw", true)));
+    asks(&client);
+    store.answer((ME, FIRST), &Answer::Login(login("123456", false)));
+    assert_eq!(client.list().kept, [pi]);
+}
+
+fn asked_plainly() -> LoginAsked {
+    LoginAsked {
+        guest: false,
+        ..asked()
+    }
+}
+
+#[test]
+fn trust_never_answers_a_login() {
+    let (store, _) = store(Box::new(takes_the_right_password));
+    let client = Client::new();
+    connect(&store, &client, "media");
+    asks(&client);
+    store.answer((ME, FIRST), &Answer::Trust);
+    store.answer((ME, FIRST), &Answer::Login(login("right", false)));
+    assert_eq!(client.next(), done(Ok(folder("media"))));
+}

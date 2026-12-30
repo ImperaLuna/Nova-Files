@@ -112,6 +112,7 @@ impl NetworkPart {
         if connecting.id != id {
             return;
         }
+        connecting.key = None;
         let before = connecting.card.take();
         let card = Card::new(asked, (again, before), cx);
         let field = card.first_empty(cx);
@@ -127,6 +128,7 @@ impl NetworkPart {
             let font = FIXED_WIDTH_FONTS
                 .into_iter()
                 .find(|font| fonts.iter().any(|name| name == font));
+            connecting.card = None;
             connecting.key = Some(Key { fingerprint, font });
         }
     }
