@@ -274,7 +274,19 @@ fn the_picker_shows_only_the_folders_that_are_connected(cx: &mut TestAppContext)
     net.branch_listed(0, &folder(MEDIA), &["Films"]);
     net.click("network-tree-2");
     net.arrive(FILMS);
+    net.click("network-tree-1-expander");
     net.tell(checked("media", false));
+    for refused in [true, false] {
+        net.click("network-tree-1-expander");
+        if refused {
+            net.branch_refused(0);
+        } else {
+            net.branch_asked(0).unwrap();
+        }
+        net.tell(checked("media", false));
+        assert!(net.drawn("network-tree-1-expander"));
+        assert!(!net.drawn("network-tree-2"));
+    }
     net.click("network-tree-1");
     net.arrive(MEDIA);
     net.tell(with_server(&[], &[]));
@@ -320,21 +332,25 @@ fn folders_connected_elsewhere_come_and_go_in_an_open_tree(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn a_listing_is_checked_on_until_it_ends_and_the_next_one_follows(cx: &mut TestAppContext) {
-    let mut net = Net::with_open_server(cx, &["media", "photos"]);
-    net.click("network-tree-1-expander");
-    net.click("network-tree-2-expander");
-    net.branch_asked(0).unwrap();
-    assert_eq!(net.branch_asked(0), None, "one at a time");
-    net.sent();
-    for wait in [PAST_THE_WAIT, Duration::from_secs(11)] {
-        net.cx.executor().advance_clock(wait);
+fn a_listing_that_never_ends_makes_way_for_the_next_one(cx: &mut TestAppContext) {
+    for gone in [true, false] {
+        let mut net = Net::with_open_server(cx, &["media", "photos"]);
+        net.click("network-tree-1-expander");
+        net.click("network-tree-2-expander");
+        net.branch_asked(0).unwrap();
+        assert_eq!(net.branch_asked(0), None, "one at a time");
+        net.sent();
+        net.cx.executor().advance_clock(PAST_THE_WAIT);
         net.cx.run_until_parked();
         assert_eq!(net.sent(), [NetworkCommand::Check(media())]);
-        net.tell(checked("media", true));
+        net.tell(checked("media", !gone));
+        if !gone {
+            assert_eq!(net.branch_asked(0), None, "it may only be slow");
+            net.cx.executor().advance_clock(Duration::from_secs(31));
+        }
+        net.branch_listed(0, &folder(PHOTOS), &["2025"]);
+        assert!(net.drawn("network-tree-1-expander"));
     }
-    net.tell(checked("media", false));
-    net.branch_listed(0, &folder(PHOTOS), &["2025"]);
 }
 
 #[gpui::test]
@@ -402,4 +418,15 @@ fn a_folder_disconnected_while_it_is_listed_is_checked_no_more(cx: &mut TestAppC
     net.cx.executor().advance_clock(PAST_THE_WAIT);
     net.cx.run_until_parked();
     assert_eq!(net.sent(), []);
+}
+
+#[gpui::test]
+fn moving_into_a_server_that_came_back_opens_the_tree_to_it(cx: &mut TestAppContext) {
+    let mut net = Net::with_open_server(cx, &["media"]);
+    net.tell(checked("media", false));
+    net.view
+        .update(net.cx, |view, _| view.open(Path::new(FILMS)));
+    net.arrive(FILMS);
+    net.branch_listed(0, &folder(MEDIA), &["Films"]);
+    assert_eq!(net.marked_in_tree(), ["Films"]);
 }

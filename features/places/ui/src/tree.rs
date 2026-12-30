@@ -11,7 +11,6 @@ use nova_files_shell::{
 use crate::shown::HOME_LABEL;
 
 const ROW_PREFIX: &str = "tree-";
-const TOGGLE_LABEL: &str = "Show or hide what is inside";
 
 pub struct TreePart {
     host: Host,
@@ -90,7 +89,7 @@ impl TreePart {
 
     fn toggler(&self, path: PathBuf) -> RowItem {
         let part = self.this.clone();
-        RowItem::new(Icon::Chevron, TOGGLE_LABEL, move |cx| {
+        RowItem::new(Icon::Chevron, Toggle::LABEL, move |cx| {
             part.update(cx, |part, cx| part.toggle(&path, cx)).ok();
         })
     }

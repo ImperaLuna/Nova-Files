@@ -33,6 +33,10 @@ pub struct TreeRow {
     pub toggle: Toggle,
 }
 
+impl Toggle {
+    pub const LABEL: &str = "Show or hide what is inside";
+}
+
 impl FolderTree {
     pub fn new(root: PathBuf) -> Self {
         Self {

@@ -21,8 +21,7 @@ use crate::waiting::SHOWS_AFTER;
 use crate::{NetworkPart, Timer};
 
 const ROW_PREFIX: &str = "network-tree-";
-const TOGGLE_LABEL: &str = "Show or hide what is inside";
-const CHECKS_AGAIN_AFTER: Duration = Duration::from_secs(10);
+const GIVES_UP_AFTER: Duration = Duration::from_secs(30);
 
 pub struct ServerTree {
     of: Target,
@@ -302,15 +301,11 @@ impl NetworkPart {
         });
         let asked = share.clone();
         let timer = cx.spawn(async move |part, cx| {
-            let mut wait = SHOWS_AFTER;
-            loop {
-                cx.background_executor().timer(wait).await;
-                let check = Command::Check(asked.clone());
-                if part.update(cx, |part, _| part.send(check)).is_err() {
-                    return;
-                }
-                wait = CHECKS_AGAIN_AFTER;
-            }
+            cx.background_executor().timer(SHOWS_AFTER).await;
+            part.update(cx, |part, _| part.send(Command::Check(asked)))
+                .ok();
+            cx.background_executor().timer(GIVES_UP_AFTER).await;
+            part.update(cx, |part, cx| part.branch_late(id, cx)).ok();
         });
         self.trees.servers[at].slow = Some(Slow {
             listing: id,
@@ -371,6 +366,16 @@ impl NetworkPart {
         } else {
             self.failed(server.name, (Said::Failed, None), cx);
         }
+    }
+
+    fn branch_late(&mut self, id: ListingId, cx: &mut Context<Self>) {
+        for tree in &mut self.trees.servers {
+            if let Some(path) = tree.tree.answered(id) {
+                tree.tree.close(&path);
+            }
+        }
+        self.list_trees(cx);
+        cx.notify();
     }
 
     pub(crate) fn branch_answers(&mut self, share: &Share) {
@@ -517,7 +522,7 @@ impl NetworkPart {
     }
 
     fn toggler(&self, path: PathBuf, open: bool) -> RowItem {
-        self.item(Icon::Chevron, TOGGLE_LABEL, move |part, cx| {
+        self.item(Icon::Chevron, Toggle::LABEL, move |part, cx| {
             part.turn(&path, open, cx);
         })
     }

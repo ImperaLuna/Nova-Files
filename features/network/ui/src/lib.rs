@@ -319,10 +319,10 @@ impl NetworkPart {
 
     fn listed(&mut self, listing: &Listing, _: bool, cx: &mut Context<Self>) {
         self.arriving = None;
-        self.follow(listing, cx);
         if let Some(share) = self.share_holding(&listing.path).cloned() {
             self.answers(&share, cx);
         }
+        self.follow(listing, cx);
         let server = page::server_at(&listing.path);
         if let Some(server) = &server {
             self.check_gone_on(server);

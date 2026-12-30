@@ -134,11 +134,11 @@ impl NetworkPart {
             let server = share.on();
             let first = !self.gone.iter().any(|gone| gone.same_server(share));
             self.gone.push(share.clone());
-            self.branch_gone(share, cx);
             if first {
                 self.check_others_on(&server);
             }
         }
+        self.branch_gone(share, cx);
         self.show_gone(share, cx);
     }
 
