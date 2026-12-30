@@ -63,6 +63,9 @@ impl NetworkPart {
     }
 
     pub(crate) fn connect(&mut self, address: Address, from: From, cx: &mut Context<Self>) {
+        if from != From::RowInNewTab {
+            self.several = None;
+        }
         if let Some(Showing::Connecting(before)) = &mut self.showing {
             if before.address == address {
                 before.from = from;

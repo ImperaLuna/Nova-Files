@@ -67,6 +67,7 @@ impl NetworkPart {
     }
 
     pub(crate) fn stay(&mut self, cx: &mut Context<Self>) {
+        self.several = None;
         self.show(None, cx);
         self.host.nav.update(cx, Navigator::stay);
     }
