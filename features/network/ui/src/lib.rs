@@ -60,6 +60,7 @@ enum Showing {
     },
     Gone {
         share: Share,
+        row: Target,
         checking: bool,
         wanted: Option<Location>,
     },
@@ -134,8 +135,26 @@ impl NetworkPart {
         self.gone.iter().any(|gone| gone.same_folder(share))
     }
 
-    fn gone_on(&self, server: &Server) -> Option<&Share> {
-        self.gone.iter().find(|gone| gone.on().same_server(server))
+    fn connected_on(&self, server: &Server) -> impl Iterator<Item = &Connected> {
+        let on = move |connected: &&Connected| connected.share.on().same_server(server);
+        self.list.connected.iter().filter(on)
+    }
+
+    fn if_all_gone(&self, server: &Server) -> Option<&Share> {
+        let mut shares = self
+            .connected_on(server)
+            .map(|connected| &connected.share)
+            .peekable();
+        let first = shares.peek().copied();
+        first.filter(|_| shares.all(|share| self.is_gone(share)))
+    }
+
+    fn check_gone_on(&self, server: &Server) {
+        for gone in &self.gone {
+            if gone.on().same_server(server) {
+                self.send(Command::Check(gone.clone()));
+            }
+        }
     }
 
     fn arrived(&mut self, event: Event, cx: &mut Context<Self>) {
@@ -206,13 +225,11 @@ impl NetworkPart {
     }
 
     fn leave_list(&mut self, cx: &mut Context<Self>) {
-        let connected = &self.list.connected;
-        let left = self.leaving.take_if(|server| {
-            !connected
-                .iter()
-                .any(|connected| connected.share.on().same_server(server))
-        });
-        let on_its_list = left.is_some_and(|server| {
+        let still = |server: &Server| self.connected_on(server).next().is_some();
+        if self.leaving.as_ref().is_none_or(still) {
+            return;
+        }
+        let on_its_list = self.leaving.take().is_some_and(|server| {
             let scene = self.host.scene(cx);
             scene
                 .on_page::<SharesPage>()
@@ -224,18 +241,29 @@ impl NetworkPart {
     }
 
     pub fn disconnect(&mut self, target: Target, anyway: bool, cx: &mut Context<Self>) {
-        if self.connecting().is_none() {
+        let server = match &target {
+            Target::Server(server) => Some(server),
+            Target::Share(_) => None,
+        };
+        let asked_elsewhere = match &self.showing {
+            Some(Showing::Connecting(connecting)) => {
+                let to = connecting.address.to.server();
+                !server.is_some_and(|server| server.same_server(&to))
+            }
+            _ => false,
+        };
+        if !asked_elsewhere {
             self.show(None, cx);
         }
-        if let Target::Server(server) = &target {
-            self.leaving = Some(server.clone());
+        if server.is_some() {
+            self.leaving = server.cloned();
         }
         self.send(Command::Disconnect { target, anyway });
     }
 
     fn row_of(&self, share: &Share) -> Target {
         let server = share.on();
-        if self.keeps_server(&server) {
+        if self.keeps_server(&server) && !self.keeps(share) {
             Target::Server(server)
         } else {
             Target::Share(share.clone())
@@ -284,6 +312,9 @@ impl NetworkPart {
             self.answers(&share, cx);
         }
         let server = page::server_at(&listing.path);
+        if let Some(server) = &server {
+            self.check_gone_on(server);
+        }
         let about = matches!(
             (&self.showing, server),
             (Some(Showing::Failed { name, .. }), Some(server)) if *name == server.name

@@ -177,9 +177,12 @@ pub fn island(
                 .into_any_element(),
         ],
         Showing::Gone { checking: true, .. } => vec![said],
-        Showing::Gone { share, .. } => vec![
+        Showing::Gone { row, .. } => vec![
             said,
-            disconnect(part.row_of(share), colors.text, &colors, cx),
+            {
+                let anyway = matches!(row, Target::Share(_));
+                disconnect((row.clone(), anyway), colors.text, &colors, cx)
+            },
             worded("island-reconnect", RECONNECT, &colors)
                 .text_color(colors.accept)
                 .on_click(cx.listener(|part, _: &ClickEvent, _, cx| part.reconnect(cx)))
@@ -188,7 +191,7 @@ pub fn island(
         Showing::Copying { target, .. } => vec![
             said,
             cancel(&colors, cx),
-            disconnect(target.clone(), colors.danger, &colors, cx),
+            disconnect((target.clone(), true), colors.danger, &colors, cx),
         ],
     };
     Some(floating(shown, None, &colors).into_any_element())
@@ -213,7 +216,7 @@ fn cancel(colors: &Colors, cx: &Context<NetworkPart>) -> AnyElement {
 }
 
 fn disconnect(
-    target: Target,
+    (target, anyway): (Target, bool),
     tint: Rgba,
     colors: &Colors,
     cx: &Context<NetworkPart>,
@@ -221,7 +224,7 @@ fn disconnect(
     worded("island-disconnect", DISCONNECT, colors)
         .text_color(tint)
         .on_click(cx.listener(move |part, _: &ClickEvent, _, cx| {
-            part.disconnect(target.clone(), true, cx);
+            part.disconnect(target.clone(), anyway, cx);
         }))
         .into_any_element()
 }

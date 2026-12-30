@@ -146,8 +146,11 @@ fn a_copy_holds_the_whole_server_until_disconnected_anyway(cx: &mut TestAppConte
 #[gpui::test]
 fn a_gone_server_reconnects_to_its_list_or_disconnects_whole(cx: &mut TestAppContext) {
     let mut net = Net::open(cx, with_server(&["media", "photos"], &[]));
+    let photos = nas().share("photos");
     net.tell(checked("media", false));
+    assert_eq!(net.sent(), [NetworkCommand::Check(photos.clone())]);
     net.tell(checked("photos", false));
+    assert_eq!(net.sent(), []);
     net.click("network-0");
     assert_eq!(net.sent(), []);
     assert_eq!(net.says().as_deref(), Some("nas: stopped answering"));
@@ -155,14 +158,44 @@ fn a_gone_server_reconnects_to_its_list_or_disconnects_whole(cx: &mut TestAppCon
     assert_eq!(net.sent(), [NetworkCommand::Check(media())]);
     net.tell(checked("media", true));
     let sent = net.sent();
-    assert!(sent.contains(&NetworkCommand::Check(nas().share("photos"))));
-    assert!(matches!(
-        sent[..],
-        [_, NetworkCommand::ListShares { .. }] | [NetworkCommand::ListShares { .. }, _]
-    ));
+    assert!(sent.contains(&NetworkCommand::Check(photos)));
+    let lists = |command: &NetworkCommand| matches!(command, NetworkCommand::ListShares { .. });
+    assert!(sent.iter().any(lists));
 
     net.tell(checked("media", false));
     net.click("network-0");
     net.click("island-disconnect");
-    assert_eq!(net.sent(), [disconnect_server(true)]);
+    assert_eq!(net.sent(), [disconnect_server(false)], "a copy still asks");
+}
+
+#[gpui::test]
+fn one_folder_gone_leaves_the_rest_of_the_server_open(cx: &mut TestAppContext) {
+    let mut net = Net::open(cx, with_server(&["media", "photos"], &["media"]));
+    net.tell(checked("media", false));
+    net.sent();
+    net.tell(checked("photos", true));
+    net.click("network-0");
+    net.list_arrives();
+    assert_eq!(net.says(), None);
+    assert_eq!(net.sent(), [NetworkCommand::Check(media())]);
+
+    net.click("network-1");
+    assert_eq!(net.says().as_deref(), Some("nas: stopped answering"));
+    net.click("island-disconnect");
+    let target = Target::Share(media());
+    let anyway = true;
+    assert_eq!(net.sent(), [NetworkCommand::Disconnect { target, anyway }]);
+}
+
+#[gpui::test]
+fn disconnecting_the_server_takes_its_own_login_away(cx: &mut TestAppContext) {
+    let mut net = Net::open(cx, with_server(&["media"], &[]));
+    net.click("network-0");
+    net.list_fails();
+    let (id, _) = net.target_sent();
+    net.ask_login(id, false);
+    net.click("network-0-button");
+    let sent = net.sent();
+    assert_eq!(sent, [NetworkCommand::Cancel(id), disconnect_server(false)]);
+    assert_eq!(net.says(), None);
 }

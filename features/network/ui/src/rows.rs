@@ -80,7 +80,7 @@ impl NetworkPart {
         kept.chain(others).collect()
     }
 
-    fn keeps(&self, share: &Share) -> bool {
+    pub(crate) fn keeps(&self, share: &Share) -> bool {
         let is_it = |kept: &Target| matches!(kept, Target::Share(kept) if kept.same_folder(share));
         self.list.kept.iter().any(is_it)
     }
@@ -94,11 +94,6 @@ impl NetworkPart {
 
     pub(crate) fn keeps_server(&self, server: &Server) -> bool {
         self.kept_servers().any(|kept| kept.same_server(server))
-    }
-
-    fn connected_on(&self, server: &Server) -> impl Iterator<Item = &Connected> {
-        let on = move |connected: &&Connected| connected.share.on().same_server(server);
-        self.list.connected.iter().filter(on)
     }
 
     fn item(
@@ -151,8 +146,9 @@ impl NetworkPart {
 
     fn open_list(&mut self, server: &Server, from: From, cx: &mut Context<Self>) {
         let list = place(server.clone());
-        if let Some(gone) = self.gone_on(server).cloned() {
-            self.ask_about(gone, Some(list), cx);
+        if let Some(gone) = self.if_all_gone(server).cloned() {
+            let row = Target::Server(server.clone());
+            self.ask_about(gone, (row, list), cx);
         } else if from == From::RowInNewTab {
             self.host
                 .nav
@@ -166,7 +162,8 @@ impl NetworkPart {
         match shown.connected.as_ref().map(|connected| &connected.start) {
             Some(folder) if self.is_gone(&shown.share) => {
                 let wanted = Location::Folder(folder.clone());
-                self.ask_about(shown.share.clone(), Some(wanted), cx);
+                let row = Target::Share(shown.share.clone());
+                self.ask_about(shown.share.clone(), (row, wanted), cx);
             }
             Some(folder) if from == From::RowInNewTab => {
                 let place = Location::Folder(folder.clone());
@@ -214,7 +211,7 @@ fn server_row(
 ) -> SidebarRow {
     let id = format!("{ROW_PREFIX}{index}");
     let name = SharedString::from(server.name.clone());
-    let gone = part.gone_on(server).is_some();
+    let gone = part.if_all_gone(server).is_some();
     let row = if gone {
         let open = part.open_server_item(server, From::Row);
         SidebarRow::acting(id, Icon::Network, name, open)
