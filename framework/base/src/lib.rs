@@ -23,6 +23,7 @@ mod job;
 mod message;
 mod name_filter;
 pub mod numbered;
+mod password;
 mod preview;
 mod theme;
 mod thumbnail_size;
@@ -48,6 +49,7 @@ pub use nova_files_messages::{
     ClientGone, ClientId, Connection, Connector, CoreGone, CoreMessage, Envelope, EventSink,
     Message, MessageType, Routed, Routes, channel, missing_routes,
 };
+pub use password::Password;
 pub use preview::{Fit, MAX_FIT_SIDE, Picture};
 pub use theme::{Color, DesktopLook, Mode, Palette, PaletteKey, SWATCH_COUNT, Theme};
 pub use thumbnail_size::ThumbnailSize;

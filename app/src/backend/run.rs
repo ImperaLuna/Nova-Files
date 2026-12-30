@@ -20,6 +20,8 @@ use nova_files_look_api as look_api;
 use nova_files_look_core::FileIcons;
 use nova_files_look_core::theme::Store as ThemeStore;
 use nova_files_messages::{Routes, Served, serve};
+use nova_files_network_api::{self as network_api, NetworkOffer};
+use nova_files_network_core::Store as NetworkStore;
 use nova_files_open_api::{self as open_api, TakeOut};
 use nova_files_open_core::{LazyMimes, MimeTypes, OpenWithWorker};
 use nova_files_places_api as places_api;
@@ -66,6 +68,7 @@ pub struct Setup {
     pub measurer: Measurer,
     pub folder_sizer: Arc<FolderSizer>,
     pub drives: DrivesStore,
+    pub network: NetworkStore,
     pub recent: RecentStore,
     pub folder_views: FolderViewsStore,
     pub inside: Arc<Inside>,
@@ -105,6 +108,7 @@ pub fn routes() -> Result<Routes<Setup, Client>, MessageType> {
         }
         Ok(())
     })?;
+    routes.on(network)?;
     routes.on(always(open))?;
     routes.on(|setup: &Setup, id, client: &Client, command| {
         match command {
@@ -195,6 +199,46 @@ fn open(setup: &Setup, _: ClientId, client: &Client, command: open_api::Command)
         open_api::Command::OpenTerminal { folder, activation } => {
             nova_files_open_core::open_terminal(client.events(), folder, activation);
         }
+    }
+}
+
+fn network(
+    setup: &Setup,
+    client: ClientId,
+    told: &Client,
+    command: network_api::Command,
+) -> Result<(), nova_files_api::ClientGone> {
+    let (network, events) = (&setup.network, told.events());
+    match command {
+        network_api::Command::Watch => network.listen(client, events),
+        network_api::Command::Connect { id, share } => {
+            network.connect((client, id), events, &share)
+        }
+        network_api::Command::Login { id, login } => {
+            network.login((client, id), &login);
+            Ok(())
+        }
+        network_api::Command::Cancel(id) => {
+            network.cancel((client, id));
+            Ok(())
+        }
+        network_api::Command::Disconnect { share, anyway } => {
+            let copies = network.copies_in(&share, &setup.jobs.running());
+            if copies.items > 0 && !anyway {
+                let items = copies.items;
+                let result = Err(network_api::NetworkFailure::Copying { items });
+                return events.deliver(network_api::Event::Disconnected { share, result });
+            }
+            for job in copies.jobs {
+                setup.jobs.cancel(job);
+            }
+            network.disconnect(events, share)
+        }
+        network_api::Command::Keep { share, keep } => {
+            network.keep(share, keep);
+            Ok(())
+        }
+        network_api::Command::Check(share) => network.check(events, share),
     }
 }
 
@@ -326,6 +370,7 @@ pub fn emitted_types() -> Vec<MessageType> {
         MessageType::of::<gathered_api::Event>(),
         MessageType::of::<git_api::Event>(),
         MessageType::of::<look_api::Event>(),
+        MessageType::of::<network_api::Event>(),
         MessageType::of::<open_api::Event>(),
         MessageType::of::<places_api::Event>(),
         MessageType::of::<preview_api::Event>(),
@@ -359,8 +404,12 @@ impl Served for Setup {
     }
 
     fn offered(&self, offer: Envelope) {
-        match offer.open::<DriveOffer>() {
-            Ok(DriveOffer(service)) => self.drives.offer(service),
+        let offer = match offer.open::<DriveOffer>() {
+            Ok(DriveOffer(service)) => return self.drives.offer(service),
+            Err(other) => other,
+        };
+        match offer.open::<NetworkOffer>() {
+            Ok(NetworkOffer(service)) => self.network.offer(service),
             Err(other) => log::error!("no use for an offer of {}", other.kind().name()),
         }
     }
@@ -374,6 +423,7 @@ fn forget(setup: &Setup, client: ClientId) {
     setup.git.forget(client);
     setup.folder_views.forget(client);
     setup.drives.forget(client);
+    setup.network.forget(client);
     setup.jobs.audience().leave(client);
     setup.measurer.forget(client);
 }

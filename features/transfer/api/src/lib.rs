@@ -11,7 +11,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use nova_files_api::{JobTag, Operation};
 
@@ -58,6 +58,31 @@ pub fn copy(sources: Vec<PathBuf>, into: PathBuf) -> Operation {
 /// The job that moves `sources` into `into`.
 pub fn move_into(sources: Vec<PathBuf>, into: PathBuf) -> Operation {
     Operation::feature(MoveJob { sources, into })
+}
+
+/// How many items `operation` copies or moves into, out of or within
+/// `folder`: none for any other job.
+pub fn items_in(operation: &Operation, folder: &Path) -> usize {
+    let Operation::Feature(job) = operation else {
+        return 0;
+    };
+    let (sources, into) = match (job.get::<CopyJob>(), job.get::<MoveJob>()) {
+        (Some(copy), _) => (&copy.sources, &copy.into),
+        (None, Some(moved)) => (&moved.sources, &moved.into),
+        (None, None) => return 0,
+    };
+    let inside = |path: &PathBuf| path.starts_with(folder);
+    if inside(into) {
+        sources.len()
+    } else {
+        sources.iter().filter(|source| inside(source)).count()
+    }
+}
+
+/// Whether `operation` copies or moves anything into, out of or within
+/// `folder`.
+pub fn touches(operation: &Operation, folder: &Path) -> bool {
+    items_in(operation, folder) > 0
 }
 
 /// The words a copy and a move open their journal with, so a job left
@@ -110,4 +135,24 @@ pub enum DropKind {
     Move,
     Copy,
     Link,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_counts_what_it_carries_into_or_out_of_a_folder() {
+        let paths = |paths: &[&str]| paths.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let share = Path::new("/net/media");
+        let sources = paths(&["/net/media/a", "/home/b"]);
+        assert_eq!(items_in(&copy(sources.clone(), "/home".into()), share), 1);
+        let into = PathBuf::from("/net/media/Films");
+        assert_eq!(
+            items_in(&move_into(sources.clone(), into.clone()), share),
+            2
+        );
+        assert_eq!(items_in(&copy(paths(&["/a"]), "/b".into()), share), 0);
+        assert!(!touches(&link(sources, into), share));
+    }
 }

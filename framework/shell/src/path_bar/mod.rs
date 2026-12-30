@@ -15,7 +15,7 @@ use crate::line::Line;
 use crate::location::Location;
 use crate::published::{KnownFolders, Published};
 
-pub use crumbs::{Crumb, PageCrumbs, crumbs, named, page_crumbs, under_home};
+pub use crumbs::{Crumb, PageCrumbs, crumbs, named, page_crumbs, rooted, under_home};
 pub use draw::{BarInput, draw, menu_chip};
 pub use typing::{shown_path, typed_target};
 
@@ -75,6 +75,8 @@ pub struct Spot<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathBarEvent {
     Typed(PathBuf),
+    Addressed(String),
+    GaveUp,
     Left,
 }
 

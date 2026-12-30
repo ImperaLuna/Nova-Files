@@ -3694,6 +3694,9 @@ dependencies = [
  "nova-files-look-core",
  "nova-files-look-ui",
  "nova-files-messages",
+ "nova-files-network-api",
+ "nova-files-network-core",
+ "nova-files-network-ui",
  "nova-files-open-api",
  "nova-files-open-core",
  "nova-files-open-ui",
@@ -3824,10 +3827,12 @@ version = "0.1.0"
 dependencies = [
  "enumflags2",
  "futures",
+ "log",
  "nova-files",
  "nova-files-api",
  "nova-files-drives-api",
  "nova-files-look-api",
+ "nova-files-network-api",
  "nova-files-open-api",
  "nova-files-picker-api",
  "nova-files-search-api",
@@ -3878,6 +3883,9 @@ dependencies = [
 [[package]]
 name = "nova-files-drives-api"
 version = "0.1.0"
+dependencies = [
+ "nova-files-api",
+]
 
 [[package]]
 name = "nova-files-drives-core"
@@ -4049,6 +4057,36 @@ name = "nova-files-messages"
 version = "0.1.0"
 dependencies = [
  "log",
+]
+
+[[package]]
+name = "nova-files-network-api"
+version = "0.1.0"
+dependencies = [
+ "nova-files-api",
+]
+
+[[package]]
+name = "nova-files-network-core"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "nova-files-api",
+ "nova-files-disk",
+ "nova-files-network-api",
+ "nova-files-test-folder",
+ "nova-files-transfer-api",
+]
+
+[[package]]
+name = "nova-files-network-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "nova-files-api",
+ "nova-files-network-api",
+ "nova-files-shell",
+ "nova-files-transfer-api",
 ]
 
 [[package]]

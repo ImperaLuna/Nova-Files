@@ -270,11 +270,7 @@ impl MainWindow {
             return;
         }
         if self.listing.is_none() {
-            if self.history.here().is_none()
-                && let Some(fallback) = self.fallbacks.pop()
-            {
-                self.falling_back = self.request(&fallback);
-            }
+            self.fall_back();
         } else if self.place_on_screen_now() != Some(refused) {
             if mem::take(&mut self.core_moved) {
                 self.read_again();
@@ -350,6 +346,34 @@ impl MainWindow {
 
     fn hands_full(&self, cx: &App) -> bool {
         self.renaming(cx) || self.lift.is_some() || self.band.is_some()
+    }
+
+    pub(super) fn stay(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.asked.filter(|_| self.waiting()) else {
+            return;
+        };
+        if self.listing.is_none() && self.tab_folder_refused(id, cx) {
+            return;
+        }
+        self.asked = None;
+        if let Some(refused) = self.requested.take() {
+            self.history.refused(&refused);
+        }
+        self.path_bar.update(cx, |bar, cx| bar.going(None, cx));
+        if self.listing.is_some() {
+            self.refresh_shown();
+        } else {
+            self.fall_back();
+        }
+        cx.notify();
+    }
+
+    fn fall_back(&mut self) {
+        if self.history.here().is_none()
+            && let Some(fallback) = self.fallbacks.pop()
+        {
+            self.falling_back = self.request(&fallback);
+        }
     }
 
     fn refresh_shown(&mut self) {

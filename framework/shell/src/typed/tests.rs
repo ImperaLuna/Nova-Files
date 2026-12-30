@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use super::is_address;
 use super::{Typed, read};
 
 fn typed(text: &str) -> Typed {
@@ -68,4 +69,16 @@ fn a_path_starts_at_home_or_the_root() {
     assert!(super::starts_path("~/Documents"));
     assert!(!super::starts_path("notes"));
     assert!(!super::starts_path(""));
+}
+
+#[test]
+fn only_text_with_a_scheme_is_an_address() {
+    for address in ["smb://nas/media", " SMB://nas", "sftp://"] {
+        assert!(is_address(address), "{address}");
+    }
+    for path in [
+        "", "nas", "/srv", "~/a://b", "://nas", "a b://c", "smb:/nas",
+    ] {
+        assert!(!is_address(path), "{path}");
+    }
 }

@@ -59,10 +59,11 @@ pub enum Icon {
     Play,
     Pause,
     Volume,
+    Network,
 }
 
 impl Icon {
-    const ALL: [Self; 53] = [
+    const ALL: [Self; 54] = [
         Self::Folder,
         Self::File,
         Self::FileText,
@@ -116,6 +117,7 @@ impl Icon {
         Self::Play,
         Self::Pause,
         Self::Volume,
+        Self::Network,
     ];
 
     pub const fn path(self) -> &'static str {
@@ -172,6 +174,7 @@ impl Icon {
             Self::Play => "icons/play.svg",
             Self::Pause => "icons/pause.svg",
             Self::Volume => "icons/volume.svg",
+            Self::Network => "icons/network.svg",
             Self::Duplicate => "icons/duplicate.svg",
         }
     }
@@ -231,6 +234,7 @@ impl Icon {
             Self::Play => svg::PLAY,
             Self::Pause => svg::PAUSE,
             Self::Volume => svg::VOLUME,
+            Self::Network => svg::NETWORK,
         };
         source.as_bytes()
     }

@@ -172,8 +172,13 @@ impl MainWindow {
     }
 
     fn folder_look(&self, folder: &Path, cx: &App) -> (SharedString, Icon) {
+        let root = self.host.rules.root_of(folder);
         self.parts
             .folder_look(folder, cx)
+            .or_else(|| {
+                root.filter(|root| root.at == folder)
+                    .map(|root| (root.label, root.icon))
+            })
             .unwrap_or_else(|| (name_of(folder).into(), self.known.icon_at(folder)))
     }
 
@@ -273,7 +278,7 @@ impl MainWindow {
             return false;
         }
         self.tabs.start_if_refused = None;
-        self.open_start(cx);
+        self.start_instead(cx);
         true
     }
 

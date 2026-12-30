@@ -19,6 +19,8 @@ pub enum NavAsk {
     PickFolder(FolderPick),
     FocusList,
     FocusResults,
+    TypeAgain,
+    Stay,
     PopUp(PopUp),
 }
 
@@ -147,6 +149,16 @@ impl Navigator {
 
     pub fn focus_results(&mut self, cx: &mut Context<Self>) {
         self.asks.push(NavAsk::FocusResults);
+        cx.emit(NavEvent::Asked);
+    }
+
+    pub fn type_again(&mut self, cx: &mut Context<Self>) {
+        self.asks.push(NavAsk::TypeAgain);
+        cx.emit(NavEvent::Asked);
+    }
+
+    pub fn stay(&mut self, cx: &mut Context<Self>) {
+        self.asks.push(NavAsk::Stay);
         cx.emit(NavEvent::Asked);
     }
 

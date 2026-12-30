@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::{App, Context, Entity, Subscription, Window};
 use nova_files_api::{Command, FolderSizes, HiddenFiles, ListingId};
-use nova_files_shell::path_bar::PathBarEvent;
+use nova_files_shell::path_bar::{PathBar, PathBarEvent};
 use nova_files_shell::{
     self as shell, CloseWhen, EntriesAsked, FolderName, Host, IslandAsk, IslandAsked, NavAsk,
     NavEvent, Opening, PageRef, Part, Scene, Showing, Shown, TabId, Turn,
@@ -87,6 +87,14 @@ impl MainWindow {
                 self.open(target);
                 let asked = self.asked.filter(|_| self.asked != before);
                 self.path_bar.update(cx, |bar, cx| bar.going(asked, cx));
+            }
+            PathBarEvent::Addressed(address) => {
+                let taken = self.parts.addressed(Some(address), cx);
+                self.path_bar
+                    .update(cx, |bar, cx| bar.address_taken(taken, cx));
+            }
+            PathBarEvent::GaveUp => {
+                self.parts.addressed(None, cx);
             }
             PathBarEvent::Left => self.focus_later(FocusTo::List, cx),
         }
@@ -277,6 +285,7 @@ impl MainWindow {
             selected,
             picker: self.host.opening.is_some(),
             asked: self.asked.filter(|_| self.waiting()),
+            going: self.requested.clone().filter(|_| self.waiting()),
             laid: self.laid(),
             details_only: self.details_only(),
             cursor: self.cursor(),
@@ -330,6 +339,8 @@ impl MainWindow {
                 NavAsk::Reveal(path) => self.show_in_folder(&path),
                 NavAsk::FocusList => self.focus_later(FocusTo::List, cx),
                 NavAsk::FocusResults => self.focus_later(FocusTo::Results, cx),
+                NavAsk::TypeAgain => self.type_address_again(cx),
+                NavAsk::Stay => self.stay(cx),
                 NavAsk::PopUp(pop_up) => self.open_part_menu(pop_up.at, pop_up.groups, cx),
                 NavAsk::PickFolder(pick) => {
                     let folder = self.folder().map(Path::to_path_buf);
@@ -338,6 +349,11 @@ impl MainWindow {
             }
         }
         self.went = went;
+    }
+
+    fn type_address_again(&mut self, cx: &mut Context<Self>) {
+        let field = self.path_bar.update(cx, PathBar::type_again);
+        self.focus_later(field.map_or(FocusTo::List, FocusTo::Handle), cx);
     }
 
     pub(crate) fn go_to_place(&mut self, place: &Location, cx: &mut Context<Self>) {

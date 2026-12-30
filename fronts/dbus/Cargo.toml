@@ -6,6 +6,7 @@
 # Allowed outside crates:
 # - enumflags2
 # - futures
+# - log
 # - rustix
 # - zbus
 #
@@ -13,6 +14,7 @@
 # - nova-files-api
 # - nova-files-drives-api
 # - nova-files-look-api
+# - nova-files-network-api
 # - nova-files-open-api
 # - nova-files-picker-api
 # - nova-files-search-api
@@ -34,9 +36,11 @@ workspace = true
 enumflags2 = "0.7.12"
 # A one-shot channel, so a D-Bus call can await an answer from a thread.
 futures = { version = "0.3", default-features = false, features = ["std"] }
+log = { version = "0.4.35", features = ["std"] }
 nova-files-api.workspace = true
 nova-files-drives-api.workspace = true
 nova-files-look-api.workspace = true
+nova-files-network-api.workspace = true
 nova-files-open-api.workspace = true
 nova-files-picker-api.workspace = true
 nova-files-search-api.workspace = true

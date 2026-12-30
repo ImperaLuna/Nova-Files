@@ -1,0 +1,35 @@
+# nova-files-network-ui
+#
+# Network folders in the window: the address typed in the address bar, the
+# login it takes, the rows under Drives, and what shows when a server is
+# slow or gone.
+#
+# Allowed outside crates:
+# - gpui
+#
+# Allowed workspace crates:
+# - nova-files-api
+# - nova-files-network-api
+# - nova-files-shell
+# - nova-files-transfer-api
+
+[package]
+name = "nova-files-network-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui.workspace = true
+nova-files-api.workspace = true
+nova-files-network-api.workspace = true
+nova-files-shell.workspace = true
+nova-files-transfer-api.workspace = true

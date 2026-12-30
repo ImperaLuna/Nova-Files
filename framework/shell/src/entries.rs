@@ -27,6 +27,7 @@ pub struct Shown {
     pub selected: Vec<EntryId>,
     pub picker: bool,
     pub asked: Option<ListingId>,
+    pub going: Option<Location>,
     pub laid: Laid,
     pub details_only: bool,
     pub cursor: Option<usize>,
@@ -63,6 +64,10 @@ impl EventEmitter<OverLeft> for Entries {}
 impl Entries {
     pub const fn location(&self) -> Option<&Location> {
         self.shown.location.as_ref()
+    }
+
+    pub const fn going(&self) -> Option<&Location> {
+        self.shown.going.as_ref()
     }
 
     pub const fn listing(&self) -> Option<&Listing> {

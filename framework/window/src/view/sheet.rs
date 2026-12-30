@@ -50,7 +50,10 @@ impl MainWindow {
             .child(sheet_corner(&colors))
             .map(|sheet| {
                 if self.is_on_start() {
-                    sheet.px_0().child(self.start_page(cx))
+                    sheet
+                        .px_0()
+                        .child(self.start_page(cx))
+                        .child(self.island(cx))
                 } else if let Some(page) = self.page_shown() {
                     sheet
                         .px_0()

@@ -24,9 +24,8 @@ pub fn recent(part: &StartPart, cx: &Context<StartPart>) -> Option<AnyElement> {
     let colors = Colors::of(cx);
     let mut folders = part.recent.iter().enumerate();
     let (_, newest) = folders.next()?;
-    let home = &part.host.home;
     let mut small = folders
-        .map(|(index, folder)| small_card(index, folder, home, &colors, cx))
+        .map(|(index, folder)| small_card(index, folder, part.named(&folder.path), &colors, cx))
         .peekable();
     let mut rows = Vec::new();
     while small.peek().is_some() {
@@ -46,7 +45,7 @@ pub fn recent(part: &StartPart, cx: &Context<StartPart>) -> Option<AnyElement> {
                 .flex_1()
                 .p(start::HERO_PAD)
                 .gap(start::HERO_GAP)
-                .child(hero_head(newest, home, &colors))
+                .child(hero_head(newest, part.named(&newest.path), &colors))
                 .child(peek(newest, &colors)),
         )
         .child(
@@ -62,10 +61,26 @@ pub fn recent(part: &StartPart, cx: &Context<StartPart>) -> Option<AnyElement> {
     Some(card_group(RECENT_LABEL, cards, &colors).into_any_element())
 }
 
+impl StartPart {
+    fn named(&self, folder: &Path) -> (String, String) {
+        match self.host.rules.root_of(folder) {
+            Some(root) if root.at == folder => (
+                root.label.to_string(),
+                root.within.unwrap_or_default().to_string(),
+            ),
+            Some(root) => {
+                let parent = folder.parent().unwrap_or(folder);
+                (name_of(folder), root.address_of(parent))
+            }
+            None => (name_of(folder), where_is(folder, &self.host.home)),
+        }
+    }
+}
+
 fn small_card(
     index: usize,
     folder: &RecentFolder,
-    home: &Path,
+    (name, place): (String, String),
     colors: &Colors,
     cx: &Context<StartPart>,
 ) -> AnyElement {
@@ -82,12 +97,7 @@ fn small_card(
                 .right(start::CARD_PAD)
                 .child(fan(folder.peek.iter().map(|peeked| peeked.kind), colors)),
         )
-        .child(titles(
-            name_of(&folder.path),
-            where_is(&folder.path, home),
-            text::CARD_NAME,
-            colors,
-        ))
+        .child(titles(name, place, text::CARD_NAME, colors))
         .into_any_element()
 }
 
@@ -112,24 +122,27 @@ fn card(index: usize, folder: &Path, colors: &Colors, cx: &Context<StartPart>) -
         }))
 }
 
-fn hero_head(folder: &RecentFolder, home: &Path, colors: &Colors) -> impl IntoElement {
-    let subtitle = hero_subtitle(folder, home);
+fn hero_head(
+    folder: &RecentFolder,
+    (name, place): (String, String),
+    colors: &Colors,
+) -> impl IntoElement {
+    let subtitle = hero_subtitle(folder, place);
     div()
         .flex()
         .items_center()
         .gap(start::HERO_HEAD_GAP)
         .min_w_0()
         .child(icon(Icon::Folder, start::HERO_ICON, colors.folder))
-        .child(div().flex_1().min_w_0().child(titles(
-            name_of(&folder.path),
-            subtitle,
-            text::HERO_NAME,
-            colors,
-        )))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(titles(name, subtitle, text::HERO_NAME, colors)),
+        )
 }
 
-fn hero_subtitle(folder: &RecentFolder, home: &Path) -> String {
-    let place = where_is(&folder.path, home);
+fn hero_subtitle(folder: &RecentFolder, place: String) -> String {
     match folder.modified.map(format::modified) {
         Some(modified) if !modified.is_empty() => format!("{place}{SEPARATOR}{modified}"),
         Some(_) | None => place,
@@ -251,17 +264,23 @@ mod tests {
     fn the_large_card_says_when_its_folder_changed_when_known() {
         let home = Path::new("/home/me");
         let mut newest = folder(0, 0);
-        assert_eq!(hero_subtitle(&newest, home), "~/Projects");
+        assert_eq!(
+            hero_subtitle(&newest, where_is(&newest.path, home)),
+            "~/Projects"
+        );
         let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
         newest.modified = Some(time);
         assert_eq!(
-            hero_subtitle(&newest, home),
+            hero_subtitle(&newest, where_is(&newest.path, home)),
             format!("~/Projects{SEPARATOR}{}", format::modified(time))
         );
         let unwritable = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1 << 62);
         assert_eq!(format::modified(unwritable), "");
         newest.modified = Some(unwritable);
-        assert_eq!(hero_subtitle(&newest, home), "~/Projects");
+        assert_eq!(
+            hero_subtitle(&newest, where_is(&newest.path, home)),
+            "~/Projects"
+        );
     }
 
     #[test]

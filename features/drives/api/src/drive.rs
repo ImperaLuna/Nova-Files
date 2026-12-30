@@ -17,6 +17,8 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use nova_files_api::Password;
+
 /// Names one volume: something that holds files and can be mounted, such
 /// as a partition or a whole USB stick. The service picks it; it stays the
 /// same while the volume is plugged in.
@@ -80,17 +82,6 @@ pub struct Volume {
     /// client can open until [`DriveAction::Unlock`] opens it, after which
     /// what is inside shows as a volume of its own and this one is gone.
     pub locked: bool,
-}
-
-/// What a person types to unlock an encrypted volume. It never shows in
-/// debug output.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Password(pub String);
-
-impl fmt::Debug for Password {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Password(..)")
-    }
 }
 
 /// Something a client asks done to a drive or volume.

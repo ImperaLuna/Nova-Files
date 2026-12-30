@@ -79,6 +79,7 @@ pub struct DropOver<'a> {
     pub modifiers: Modifiers,
 }
 pub type RowMenu<P> = fn(&P, &str, &App) -> Vec<Vec<RowItem>>;
+pub type Addressed<P> = fn(&mut P, Option<&str>, &mut Context<P>) -> bool;
 pub type Typed<P> = fn(&mut P, &Jump, &Scene, &mut Context<P>) -> bool;
 pub type KeyDown<P> = fn(&mut P, &KeyDownEvent, &Scene, &mut Context<P>) -> bool;
 pub type Wheel<P> = fn(&mut P, &ScrollEvent, &mut Context<P>) -> bool;
@@ -195,6 +196,7 @@ pub struct Slots<P> {
     pub(crate) row_marks: Vec<(Applies<P>, RowMark<P>)>,
     pub(crate) row_pictures: Vec<RowPicture<P>>,
     pub(crate) opens: Vec<Opens<P>>,
+    pub(crate) addressed: Vec<Addressed<P>>,
     pub(crate) typed: Vec<Typed<P>>,
     pub(crate) key_downs: Vec<KeyDown<P>>,
     pub(crate) wheels: Vec<Wheel<P>>,
@@ -259,6 +261,7 @@ impl<P> Default for Slots<P> {
             row_marks: Vec::new(),
             row_pictures: Vec::new(),
             opens: Vec::new(),
+            addressed: Vec::new(),
             typed: Vec::new(),
             key_downs: Vec::new(),
             wheels: Vec::new(),
@@ -511,6 +514,10 @@ impl<P: Part> Slots<P> {
 
     pub fn opens(&mut self, opens: Opens<P>) {
         self.opens.push(opens);
+    }
+
+    pub fn addressed(&mut self, addressed: Addressed<P>) {
+        self.addressed.push(addressed);
     }
 
     pub fn typed(&mut self, typed: Typed<P>) {

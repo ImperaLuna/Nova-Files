@@ -102,6 +102,7 @@ pub fn draw(bar: &Entity<PathBar>, input: BarInput, drops: Drops<'_>, cx: &App) 
                     let at = (index, folder.to_path_buf());
                     piece.child(arrow(bar, at, &here, &colors, cx))
                 }
+                None if !crumb.here => piece.child(chevron(&colors)),
                 _ => piece,
             }
             .into_any_element()
@@ -236,7 +237,7 @@ fn typing(bar: &Entity<PathBar>, field: Entity<TextField>) -> Div {
         .min_w_0()
         .px(size::PATH_FIELD_PAD)
         .on_mouse_down_out(move |_: &MouseDownEvent, _, cx| {
-            typing.update(cx, |bar, cx| bar.stop_typing(true, cx));
+            typing.update(cx, |bar, cx| bar.leave_field(true, cx));
         })
         .child(field)
 }

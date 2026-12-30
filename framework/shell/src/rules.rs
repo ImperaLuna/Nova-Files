@@ -6,6 +6,9 @@ use gpui::SharedString;
 
 use crate::assets::Icon;
 
+const ADDRESS_ESCAPE: char = '%';
+const ESCAPED_ESCAPE: &str = "%25";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Views {
     #[default]
@@ -36,6 +39,27 @@ pub struct FolderName {
     pub label: SharedString,
     pub icon: Icon,
     pub empty_when_missing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderRoot {
+    pub at: PathBuf,
+    pub label: SharedString,
+    pub icon: Icon,
+    pub within: Option<SharedString>,
+    pub address: String,
+}
+
+impl FolderRoot {
+    pub fn address_of(&self, folder: &Path) -> String {
+        let below = folder.strip_prefix(&self.at).unwrap_or(folder);
+        below.iter().fold(self.address.clone(), |address, name| {
+            let name = name
+                .to_string_lossy()
+                .replace(ADDRESS_ESCAPE, ESCAPED_ESCAPE);
+            format!("{address}/{name}")
+        })
+    }
 }
 
 impl Default for FolderRules {
@@ -93,6 +117,7 @@ struct Book {
     claims: Vec<Claim>,
     names: Vec<(&'static str, PathBuf, FolderName)>,
     drops: Vec<(&'static str, PathBuf)>,
+    roots: Vec<(&'static str, FolderRoot)>,
 }
 
 #[derive(Debug)]
@@ -143,6 +168,23 @@ impl RulesBook {
             .iter()
             .find(|(_, at, _)| at == folder)
             .map(|(_, _, name)| name.clone())
+    }
+
+    pub fn set_roots(&self, owner: &'static str, roots: Vec<FolderRoot>) {
+        let all = &mut self.0.borrow_mut().roots;
+        all.retain(|(set_by, _)| *set_by != owner);
+        all.extend(roots.into_iter().map(|root| (owner, root)));
+    }
+
+    pub fn root_of(&self, folder: &Path) -> Option<FolderRoot> {
+        self.0
+            .borrow()
+            .roots
+            .iter()
+            .map(|(_, root)| root)
+            .filter(|root| folder.starts_with(&root.at))
+            .max_by_key(|root| root.at.components().count())
+            .cloned()
     }
 
     pub fn for_folder(&self, folder: &Path) -> FolderRules {

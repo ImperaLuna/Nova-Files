@@ -343,6 +343,10 @@ impl WindowParts {
             .any(|part| part.open_entry(entry, path, cx))
     }
 
+    pub fn addressed(&self, address: Option<&str>, cx: &mut App) -> bool {
+        self.opened.iter().any(|part| part.addressed(address, cx))
+    }
+
     pub fn typed(&self, jump: &Jump, scene: &Scene, cx: &mut App) -> bool {
         self.opened.iter().any(|part| part.typed(jump, scene, cx))
     }
