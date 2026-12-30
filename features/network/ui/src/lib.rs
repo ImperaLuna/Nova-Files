@@ -4,6 +4,7 @@ mod connecting;
 mod copies;
 mod island;
 mod login;
+mod page;
 mod rows;
 mod waiting;
 
@@ -13,15 +14,18 @@ use std::sync::Arc;
 
 use gpui::{App, Context, SharedString, Subscription, Task, WeakEntity};
 use nova_files_api::{Entry, Event as BaseEvent, Listing};
-use nova_files_network_api::{Command, ConnectId, Event, NetworkFailure, NetworkList, Share};
+use nova_files_network_api::{
+    Command, ConnectId, Event, NetworkFailure, NetworkList, Server, Share,
+};
 use nova_files_shell::assets::Icon;
 use nova_files_shell::{FolderRoot, Host, Location, NavEvent, Part, SidebarAt, Slots};
 
-use connecting::Connecting;
+use connecting::{Connecting, From};
 use copies::{Broken, Copies};
 use waiting::Waiting;
 
 pub use island::Said;
+pub use page::{SharesPage, place};
 
 const OWNER: &str = "network";
 
@@ -34,7 +38,7 @@ pub struct NetworkPart {
     broken: Vec<Share>,
     copies: Copies,
     waiting: Option<Waiting>,
-    arriving: Option<PathBuf>,
+    arriving: Option<(PathBuf, From)>,
     _watching: Vec<Subscription>,
 }
 
@@ -43,9 +47,12 @@ enum Showing {
     Failed {
         name: SharedString,
         said: Said,
-        retry: Option<Connecting>,
+        offers: Option<Offer>,
     },
-    Waiting(Share),
+    Waiting {
+        server: String,
+        share: Option<Share>,
+    },
     Gone {
         share: Share,
         checking: bool,
@@ -55,6 +62,11 @@ enum Showing {
         share: Share,
         items: usize,
     },
+}
+
+enum Offer {
+    Retry(Connecting),
+    Shares(Server),
 }
 
 impl Showing {
@@ -145,13 +157,17 @@ impl NetworkPart {
         let left = before.cloned();
         self.list = list;
         let connected = &self.list.connected;
+        let picker = self.host.scene(cx).picker;
         self.gone
             .retain(|gone| connected.iter().any(|now| now.share.same_folder(gone)));
         let roots = connected.iter().map(|connected| FolderRoot {
             at: connected.folder.clone(),
             label: connected.share.name.clone().into(),
             icon: Icon::Network,
-            within: Some(connected.share.server.clone().into()),
+            within: Some((
+                connected.share.server.clone().into(),
+                (!picker).then(|| place(connected.share.on())),
+            )),
             address: connected.share.address(),
         });
         self.host.rules.set_roots(OWNER, roots.collect());
@@ -208,9 +224,16 @@ impl NetworkPart {
         if let Some(share) = self.share_holding(&listing.path).cloned() {
             self.answers(&share, cx);
         }
+        let lists = page::server_at(&listing.path).is_some();
+        if lists && matches!(self.showing, Some(Showing::Failed { .. })) {
+            self.show(None, cx);
+        }
     }
 
-    fn dims(&self, _: &Entry, cx: &App) -> bool {
+    fn dims(&self, entry: &Entry, cx: &App) -> bool {
+        if self.hides(entry, cx) {
+            return true;
+        }
         !self.gone.is_empty()
             && self
                 .here(cx)
@@ -222,6 +245,7 @@ impl NetworkPart {
 impl Part for NetworkPart {
     fn open(host: &Host, cx: &mut Context<Self>) -> Self {
         host.link.send(Command::Watch).ok();
+        host.rules.claim(OWNER, page::ADDRESSES.into(), page::RULES);
         let left = cx.subscribe(&host.nav, |part, _, event: &NavEvent, cx| {
             if *event == NavEvent::Left {
                 part.left(cx);
@@ -249,6 +273,9 @@ impl Part for NetworkPart {
         slots.listed(Self::listed);
         slots.dims(Self::dims);
         slots.addressed(Self::addressed);
+        slots.enters(Self::enters);
+        slots.listing_page::<SharesPage>(SharesPage::list);
+        slots.crumbs::<SharesPage>(|_, page, _| page::crumbs(page));
         slots.sidebar(SidebarAt::Drives, rows::rows);
         slots.row_menu(rows::row_menu);
         slots.island(island::applies, island::island);

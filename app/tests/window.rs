@@ -501,7 +501,7 @@ async fn a_picker_picks_nothing_from_a_listing_it_has_left(cx: &mut TestAppConte
     assert!(!view.update(cx, |view, cx| view.pick_entry(first, notes, cx)));
     wait_for_folder(&view, cx, &tree.path().join("Projects")).await;
 
-    view.update(cx, |view, _| view.go_up());
+    view.update(cx, MainWindow::go_up);
     wait_for_folder(&view, cx, tree.path()).await;
     assert!(!view.update(cx, |view, cx| view.pick_entry(first, notes, cx)));
 

@@ -119,6 +119,11 @@ impl PathBar {
             typed_target(&text, &self.host.home, &typing.from)
         };
         match target {
+            Some(target) if target.to_str().is_some_and(typed::is_address) => {
+                cx.emit(PathBarEvent::Addressed(
+                    target.to_string_lossy().into_owned(),
+                ));
+            }
             Some(target) => cx.emit(PathBarEvent::Typed(target)),
             None => self.stop_typing(true, cx),
         }

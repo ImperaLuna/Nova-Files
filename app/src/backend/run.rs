@@ -211,8 +211,11 @@ fn network(
     let (network, events) = (&setup.network, told.events());
     match command {
         network_api::Command::Watch => network.listen(client, events),
-        network_api::Command::Connect { id, share } => {
-            network.connect((client, id), events, &share)
+        network_api::Command::Connect { id, to } => network.connect((client, id), events, &to),
+        network_api::Command::ListShares { id, server, order } => {
+            let shown = (order, setup.settings.current().hidden_files);
+            network.list(told.entries(), (id, server), shown);
+            Ok(())
         }
         network_api::Command::Login { id, login } => {
             network.login((client, id), &login);

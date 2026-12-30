@@ -3,14 +3,14 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use nova_files_network_api::Share;
+use nova_files_network_api::Server;
 
 const SMB_PORT: u16 = 445;
 const TIMEOUT: Duration = Duration::from_secs(5);
 const THREAD: &str = "nova-files-dbus-reach";
 
-pub fn answers(share: &Share) -> bool {
-    let (server, port) = (share.server.clone(), share.port.unwrap_or(SMB_PORT));
+pub fn answers(server: &Server) -> bool {
+    let (server, port) = (server.name.clone(), server.port.unwrap_or(SMB_PORT));
     let (sender, answered) = mpsc::channel();
     let spawned = thread::Builder::new()
         .name(THREAD.to_owned())
@@ -31,8 +31,12 @@ mod tests {
 
     use super::*;
 
-    fn at(server: &str, port: u16) -> Share {
-        Share::new(server, Some(port), "media", None)
+    fn at(server: &str, port: u16) -> Server {
+        Server {
+            name: server.to_owned(),
+            port: Some(port),
+            user: None,
+        }
     }
 
     #[test]

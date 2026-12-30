@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use futures::channel::oneshot;
-use nova_files_network_api::{AskLogin, LoginAnswer, LoginAsked, Share};
+use nova_files_network_api::{AskLogin, LoginAnswer, LoginAsked, Server};
 use zbus::interface;
 
 use super::reach;
@@ -31,16 +31,16 @@ pub struct Questions {
 
 #[derive(Clone)]
 struct Asker {
-    share: Share,
+    server: Server,
     ask: AskLogin,
     unreachable: Arc<AtomicBool>,
 }
 
 impl Questions {
-    pub const fn new(share: Share, ask: AskLogin, unreachable: Arc<AtomicBool>) -> Self {
+    pub const fn new(server: Server, ask: AskLogin, unreachable: Arc<AtomicBool>) -> Self {
         Self {
             asker: Asker {
-                share,
+                server,
                 ask,
                 unreachable,
             },
@@ -103,7 +103,7 @@ impl Asker {
     fn answer(&self, asked: LoginAsked) -> LoginAnswer {
         // GVfs asks for the login before it looks for the server.
         // https://gitlab.gnome.org/GNOME/gvfs/-/blob/1.62.0/daemon/gvfsbackendsmb.c
-        if !asked.guest && !reach::answers(&self.share) {
+        if !asked.guest && !reach::answers(&self.server) {
             self.unreachable.store(true, Ordering::SeqCst);
             return LoginAnswer::GiveUp;
         }

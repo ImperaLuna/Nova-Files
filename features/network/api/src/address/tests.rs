@@ -3,13 +3,19 @@ use std::path::Path;
 use super::*;
 
 fn share(text: &str) -> Share {
-    read(text).unwrap().share
+    match read(text).unwrap().to {
+        Target::Share(share) => share,
+        Target::Server(server) => panic!("{server:?} is no share"),
+    }
 }
 
 #[test]
 fn an_address_names_a_share_and_the_folder_inside_it() {
     let address = read(" smb://nas/media/Films/Old ones/ ").unwrap();
-    assert_eq!(address.share, Share::new("nas", None, "media", None));
+    assert_eq!(
+        address.to,
+        Target::Share(Share::new("nas", None, "media", None))
+    );
     assert_eq!(address.inside, Path::new("Films/Old ones"));
     assert_eq!(read("smb://nas/media").unwrap().inside, Path::new(""));
     assert_eq!(read("smb://nas//media//").unwrap().inside, Path::new(""));
@@ -18,7 +24,7 @@ fn an_address_names_a_share_and_the_folder_inside_it() {
 #[test]
 fn servers_and_shares_have_no_case_but_folders_do() {
     let address = read("SMB://NAS/Media/Films").unwrap();
-    assert_eq!(address.share, share("smb://nas/media"));
+    assert_eq!(address.to, read("smb://nas/media").unwrap().to);
     assert_eq!(address.inside, Path::new("Films"));
 }
 
@@ -38,15 +44,6 @@ fn text_that_is_no_address_says_why() {
     for other in ["", "nas", "/etc", "~/smb", "http://nas/media", "smb:/nas"] {
         assert_eq!(read(other), Err(NotAnAddress::OtherText), "{other}");
     }
-    for server in ["smb://nas", "smb://NAS/", "smb://me@nas//"] {
-        assert_eq!(
-            read(server),
-            Err(NotAnAddress::NoShare {
-                server: "nas".to_owned()
-            }),
-            "{server}"
-        );
-    }
     for broken in [
         "smb://",
         "smb:///media",
@@ -65,8 +62,9 @@ fn text_that_is_no_address_says_why() {
 
 #[test]
 fn escapes_are_read_and_a_lone_percent_is_itself() {
-    let address = read("smb://nas/My%20Share/100%/caf%C3%A9").unwrap();
-    assert_eq!(address.share.name, "my share");
+    let text = "smb://nas/My%20Share/100%/caf%C3%A9";
+    let address = read(text).unwrap();
+    assert_eq!(share(text).name, "my share");
     assert_eq!(address.inside, Path::new("100%/café"));
 }
 
@@ -80,7 +78,7 @@ fn a_share_s_address_reads_back_as_it() {
     ] {
         let address = share.address();
         assert!(!address.contains('\n'), "{address}");
-        assert_eq!(read(&address).unwrap().share, share, "{address}");
+        assert_eq!(self::share(&address), share, "{address}");
     }
 }
 
@@ -89,4 +87,23 @@ fn a_password_in_an_address_is_left_out() {
     let share = share("smb://me:hunter2@nas/media");
     assert_eq!(share.user.as_deref(), Some("me"));
     assert!(!share.address().contains("hunter2"));
+}
+
+#[test]
+fn an_address_without_a_share_names_the_server() {
+    let server = |port, user: Option<&str>| Server {
+        name: "nas".to_owned(),
+        port,
+        user: user.map(str::to_owned),
+    };
+    for (text, named) in [
+        ("smb://NAS/", server(None, None)),
+        ("smb://nas:4455", server(Some(4455), None)),
+        ("smb://me@nas", server(None, Some("me"))),
+    ] {
+        let address = read(text).unwrap();
+        assert_eq!(address.to, Target::Server(named.clone()), "{text}");
+        assert_eq!(read(&named.address()), Ok(address), "{text}");
+        assert_eq!(named.share("Media").on(), named);
+    }
 }

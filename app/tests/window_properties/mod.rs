@@ -66,7 +66,7 @@ async fn the_menu_opens_a_files_properties_in_a_new_tab(cx: &mut TestAppContext)
         assert_eq!(view.current_tab(), 1);
         assert_eq!(view.tab_names(cx)[1], "notes.txt");
         assert_eq!(view.folder(), None);
-        assert_eq!(view.parent().as_deref(), Some(tree.path()));
+        assert_eq!(view.parent(), Some(Location::from(tree.path())));
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("properties-top").is_some());
@@ -138,7 +138,7 @@ async fn alt_enter_shows_several_entries_on_one_page(cx: &mut TestAppContext) {
         assert_eq!(name, "3 items");
         assert_eq!(line, "1 folder, 2 files · ~");
         assert_eq!(props(view, cx).icon(), None);
-        assert_eq!(view.parent().as_deref(), Some(tree.path()));
+        assert_eq!(view.parent(), Some(Location::from(tree.path())));
     });
 }
 

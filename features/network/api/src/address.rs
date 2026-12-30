@@ -1,5 +1,5 @@
-//! The address of a shared folder as a person types it, such as
-//! `smb://nas/media/Films`.
+//! The address of a server or a folder it shares as a person types it,
+//! such as `smb://nas` or `smb://nas/media/Films`.
 //!
 //! An address is a URI, so `%` followed by two hex digits is the byte they
 //! name; any other character stands for itself, spaces included, because
@@ -42,21 +42,38 @@ pub struct Share {
     pub user: Option<String>,
 }
 
-/// A share and the folder inside it that an address names.
+/// A server that shares folders over SMB.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Server {
+    pub name: String,
+    /// The port, when it isn't SMB's own.
+    pub port: Option<u16>,
+    /// As [`Share::user`].
+    pub user: Option<String>,
+}
+
+/// What can be connected.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Target {
+    Share(Share),
+    /// A server, for the list of what it shares.
+    Server(Server),
+}
+
+/// What an address names, and the folder inside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
-    pub share: Share,
-    /// Relative to the share; empty for the share itself. Never holds `..`.
+    pub to: Target,
+    /// Relative to the share; empty for the share itself and for a server.
+    /// Never holds `..`.
     pub inside: PathBuf,
 }
 
-/// Why typed text isn't the address of a share.
+/// Why typed text isn't the address of a server or a share.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotAnAddress {
     /// It isn't an `smb://` address at all.
     OtherText,
-    /// It names a server but no share on it.
-    NoShare { server: String },
     /// It is an `smb://` address that can't be read.
     Unreadable,
 }
@@ -81,31 +98,69 @@ impl Share {
         self.server == other.server && self.port == other.port
     }
 
+    /// The server it is on, for the same user.
+    pub fn on(&self) -> Server {
+        Server {
+            name: self.server.clone(),
+            port: self.port,
+            user: self.user.clone(),
+        }
+    }
+
     /// The share's address, which [`read`] reads back as it.
     pub fn address(&self) -> String {
-        let mut address = format!("{SCHEME}{AFTER_SCHEME}");
-        if let Some(user) = &self.user {
-            address.push_str(&escaped(user));
-            address.push(AFTER_USER);
-        }
-        if self.server.contains(BEFORE_PORT) {
-            address.push(BEFORE_LITERAL);
-            address.push_str(&self.server);
-            address.push(AFTER_LITERAL);
-        } else {
-            address.push_str(&self.server);
-        }
-        if let Some(port) = self.port {
-            address.push(BEFORE_PORT);
-            address.push_str(&port.to_string());
-        }
+        let mut address = self.on().address();
         address.push(SEPARATOR);
         address.push_str(&escaped(&self.name));
         address
     }
 }
 
-/// Reads typed text as the address of a share or a folder inside it.
+impl Server {
+    /// Whether both are the same server, whoever connects to it.
+    pub fn same_server(&self, other: &Self) -> bool {
+        self.name == other.name && self.port == other.port
+    }
+
+    /// The share it calls `name`, for the same user.
+    pub fn share(&self, name: &str) -> Share {
+        Share::new(&self.name, self.port, name, self.user.as_deref())
+    }
+
+    /// The server's address, which [`read`] reads back as it.
+    pub fn address(&self) -> String {
+        let mut address = format!("{SCHEME}{AFTER_SCHEME}");
+        if let Some(user) = &self.user {
+            address.push_str(&escaped(user));
+            address.push(AFTER_USER);
+        }
+        if self.name.contains(BEFORE_PORT) {
+            address.push(BEFORE_LITERAL);
+            address.push_str(&self.name);
+            address.push(AFTER_LITERAL);
+        } else {
+            address.push_str(&self.name);
+        }
+        if let Some(port) = self.port {
+            address.push(BEFORE_PORT);
+            address.push_str(&port.to_string());
+        }
+        address
+    }
+}
+
+impl Target {
+    /// The server, or the one the share is on.
+    pub fn server(&self) -> Server {
+        match self {
+            Self::Share(share) => share.on(),
+            Self::Server(server) => server.clone(),
+        }
+    }
+}
+
+/// Reads typed text as the address of a server, a share or a folder inside
+/// one.
 ///
 /// # Errors
 /// Why the text isn't one.
@@ -128,16 +183,17 @@ pub fn read(text: &str) -> Result<Address, NotAnAddress> {
         folders.push(folder(part).ok_or(NotAnAddress::Unreadable)?);
     }
     let mut folders = folders.into_iter();
-    let Some(share) = folders.next() else {
-        return Err(NotAnAddress::NoShare {
-            server: server.to_lowercase(),
-        });
+    let server = Server {
+        name: server.to_lowercase(),
+        port,
+        user: user.filter(|user| !user.is_empty()),
     };
-    let name = share.to_str().ok_or(NotAnAddress::Unreadable)?;
-    Ok(Address {
-        share: Share::new(&server, port, name, user.as_deref()),
-        inside: folders.collect(),
-    })
+    let to = match folders.next() {
+        Some(share) => Target::Share(server.share(share.to_str().ok_or(NotAnAddress::Unreadable)?)),
+        None => Target::Server(server),
+    };
+    let inside = folders.collect();
+    Ok(Address { to, inside })
 }
 
 type Host = (Option<String>, String, Option<u16>);

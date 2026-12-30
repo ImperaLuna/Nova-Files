@@ -81,11 +81,11 @@ impl Host {
     pub fn scene(&self, cx: &App) -> Scene {
         let entries = self.entries.read(cx);
         let location = entries.location().cloned();
-        let rules = location
-            .as_ref()
-            .and_then(Location::folder)
-            .map(|folder| self.rules.for_folder(folder))
-            .unwrap_or_default();
+        let at = match &location {
+            Some(Location::Page(_)) => entries.listing().map(|listing| listing.path.as_path()),
+            _ => location.as_ref().and_then(Location::folder),
+        };
+        let rules = at.map(|at| self.rules.for_folder(at)).unwrap_or_default();
         Scene {
             location,
             rules,

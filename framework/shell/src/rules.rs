@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gpui::SharedString;
 
 use crate::assets::Icon;
+use crate::location::Location;
 
 const ADDRESS_ESCAPE: char = '%';
 const ESCAPED_ESCAPE: &str = "%25";
@@ -46,7 +47,7 @@ pub struct FolderRoot {
     pub at: PathBuf,
     pub label: SharedString,
     pub icon: Icon,
-    pub within: Option<SharedString>,
+    pub within: Option<(SharedString, Option<Location>)>,
     pub address: String,
 }
 

@@ -5,15 +5,16 @@ use gpui::{
     IntoElement as _, ParentElement as _, Rgba, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, transparent_black,
 };
-use nova_files_network_api::{NetworkFailure, Share};
+use nova_files_network_api::{NetworkFailure, Share, Target};
 use nova_files_shell::assets::Icon;
 use nova_files_shell::island::look::{floating, label, square, worded};
 use nova_files_shell::theme::{Colors, radius, size, text};
 use nova_files_shell::widgets::{icon, tick_box};
 use nova_files_shell::{Scene, TextField, format};
 
+use crate::connecting::Connecting;
 use crate::login::Card;
-use crate::{NetworkPart, Showing};
+use crate::{NetworkPart, Offer, Showing};
 
 const CANCEL: &str = "Cancel";
 const CONNECT: &str = "Connect";
@@ -21,6 +22,7 @@ const DISCONNECT: &str = "Disconnect";
 const RECONNECT: &str = "Reconnect";
 const REMEMBER: &str = "Remember";
 const RETRY: &str = "Retry";
+const SHOW_SHARES: &str = "Show shares";
 
 const CONNECTING: &str = ": connecting";
 const LOGIN_NEEDED: &str = ": needs a login";
@@ -33,30 +35,34 @@ const GONE_COPYING: &str = ": stopped answering, the copy didn't finish";
 pub enum Said {
     Unreachable,
     NoShare(String),
-    NoShareTyped,
     Unreadable,
     NoService,
     Failed,
 }
 
 impl Said {
-    pub(crate) fn of(failure: &NetworkFailure, share: String) -> (Option<Self>, bool) {
-        match failure {
-            NetworkFailure::Cancelled => (None, false),
-            NetworkFailure::Unreachable => (Some(Self::Unreachable), true),
-            NetworkFailure::NoShare => (Some(Self::NoShare(share)), false),
-            NetworkFailure::NoService => (Some(Self::NoService), false),
+    pub(crate) fn of(failure: &NetworkFailure, tried: Connecting) -> Option<(Self, Option<Offer>)> {
+        Some(match failure {
+            NetworkFailure::Cancelled => return None,
+            NetworkFailure::Unreachable => (Self::Unreachable, Some(Offer::Retry(tried))),
+            NetworkFailure::NoShare => match tried.address.to {
+                Target::Share(share) => {
+                    let shares = Offer::Shares(share.on());
+                    (Self::NoShare(share.name), Some(shares))
+                }
+                Target::Server(_) => (Self::Failed, Some(Offer::Retry(tried))),
+            },
+            NetworkFailure::NoService => (Self::NoService, None),
             NetworkFailure::Copying { .. } | NetworkFailure::Failed(_) => {
-                (Some(Self::Failed), true)
+                (Self::Failed, Some(Offer::Retry(tried)))
             }
-        }
+        })
     }
 
     fn words(&self) -> SharedString {
         match self {
             Self::Unreachable => ": can't be reached".into(),
             Self::NoShare(share) => format!(": no share named {share}").into(),
-            Self::NoShareTyped => ": no share in the address".into(),
             Self::Unreadable => ": can't be read".into(),
             Self::NoService => ": network folders need GVfs".into(),
             Self::Failed => ": can't be opened".into(),
@@ -73,10 +79,10 @@ impl NetworkPart {
                     Some(card) if !card.sent => LOGIN_NEEDED,
                     _ => CONNECTING,
                 };
-                (connecting.address.share.server.clone(), words.into())
+                (connecting.address.to.server().name, words.into())
             }
             Showing::Failed { name, said, .. } => (name.to_string(), said.words()),
-            Showing::Waiting(share) => (share.server.clone(), WAITING.into()),
+            Showing::Waiting { server, .. } => (server.clone(), WAITING.into()),
             Showing::Gone {
                 share, checking, ..
             } => {
@@ -115,11 +121,15 @@ pub fn island(
             Some(card) if !card.sent => return Some(login(card, said, &colors, (window, cx))),
             _ => vec![said, cancel(&colors, cx)],
         },
-        Showing::Failed { retry, .. } => {
-            let again = retry.is_some().then(|| {
-                worded("island-retry", RETRY, &colors)
+        Showing::Failed { offers, .. } => {
+            let again = offers.as_ref().map(|offer| {
+                let words = match offer {
+                    Offer::Retry(_) => RETRY,
+                    Offer::Shares(_) => SHOW_SHARES,
+                };
+                worded("island-retry", words, &colors)
                     .text_color(colors.accept)
-                    .on_click(cx.listener(|part, _: &ClickEvent, _, cx| part.retry(cx)))
+                    .on_click(cx.listener(|part, _: &ClickEvent, _, cx| part.take_offer(cx)))
                     .into_any_element()
             });
             let close = square("island-dismiss", &colors)
@@ -128,7 +138,7 @@ pub fn island(
                 .into_any_element();
             iter::once(said).chain(again).chain([close]).collect()
         }
-        Showing::Waiting(_) => vec![
+        Showing::Waiting { .. } => vec![
             said,
             worded("island-cancel", CANCEL, &colors)
                 .on_click(cx.listener(|part, _: &ClickEvent, _, cx| part.stay(cx)))

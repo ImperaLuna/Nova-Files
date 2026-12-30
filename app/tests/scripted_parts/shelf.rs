@@ -432,7 +432,7 @@ fn a_part_page_names_its_crumbs_and_the_folder_above_it(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("crumb-1").is_some());
     assert_eq!(
         view.read_with(cx, |view, _| view.parent()),
-        Some(PathBuf::from(SHELF_HOME))
+        Some(Location::from(Path::new(SHELF_HOME)))
     );
 }
 

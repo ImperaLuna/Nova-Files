@@ -141,8 +141,10 @@ impl MainWindow {
         }
     }
 
-    pub fn open_entry(&mut self, id: EntryId) {
-        if let Some(folder) = self.folder_of_entry(id) {
+    pub fn open_entry(&mut self, id: EntryId, cx: &mut Context<Self>) {
+        if let Some(folder) = self.folder_of_entry(id)
+            && !self.parts.enters(&folder, false, cx)
+        {
             self.open(&folder);
         }
     }
@@ -155,21 +157,20 @@ impl MainWindow {
         (entry.kind == EntryKind::Folder).then(|| listing.path_of(entry))
     }
 
-    pub fn parent(&self) -> Option<PathBuf> {
+    pub fn parent(&self) -> Option<Location> {
         if let Some(Location::Page(page)) = self.location() {
-            return page.parent();
+            return page.parent().map(Location::Folder);
         }
         let folder = self.folder()?;
-        let root = self.host.rules.root_of(folder);
-        if root.is_some_and(|root| root.at == folder) {
-            return None;
+        match self.host.rules.root_of(folder) {
+            Some(root) if root.at == folder => root.within?.1,
+            _ => folder.parent().map(Location::from),
         }
-        folder.parent().map(Path::to_path_buf)
     }
 
-    pub fn go_up(&mut self) {
+    pub fn go_up(&mut self, cx: &mut Context<Self>) {
         if let Some(parent) = self.parent() {
-            self.open(&parent);
+            self.go_to_place(&parent, cx);
         }
     }
 }

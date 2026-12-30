@@ -6,6 +6,9 @@ use nova_files_api::ListingId;
 use nova_files_network_api::{Command, Share};
 use nova_files_shell::{Location, Navigator};
 
+use crate::connecting::From;
+use crate::island::Said;
+use crate::page::{SharesPage, server_at};
 use crate::{NetworkPart, Showing, Timer};
 
 pub const SHOWS_AFTER: Duration = Duration::from_secs(1);
@@ -20,11 +23,10 @@ impl NetworkPart {
         let entries = self.host.entries.read(cx);
         let going = entries
             .asked()
-            .zip(entries.going().and_then(Location::folder))
-            .and_then(|(asked, folder)| Some((asked, self.share_holding(folder)?.clone())));
-        let Some((listing, share)) = going else {
+            .zip(entries.going().and_then(|going| self.waits_on(going)));
+        let Some((listing, (server, share))) = going else {
             self.waiting = None;
-            if matches!(self.showing, Some(Showing::Waiting(_))) {
+            if matches!(self.showing, Some(Showing::Waiting { .. })) {
                 self.show(None, cx);
             }
             return;
@@ -38,7 +40,7 @@ impl NetworkPart {
         }
         let timer = cx.spawn(async move |part, cx| {
             cx.background_executor().timer(SHOWS_AFTER).await;
-            part.update(cx, |part, cx| part.still_waiting(share, cx))
+            part.update(cx, |part, cx| part.still_waiting(server, share, cx))
                 .ok();
         });
         self.waiting = Some(Waiting {
@@ -47,10 +49,20 @@ impl NetworkPart {
         });
     }
 
-    fn still_waiting(&mut self, share: Share, cx: &mut Context<Self>) {
+    fn waits_on(&self, going: &Location) -> Option<(String, Option<Share>)> {
+        if let Some(page) = going.page::<SharesPage>() {
+            return Some((page.server.name.clone(), None));
+        }
+        let share = self.share_holding(going.folder()?)?;
+        Some((share.server.clone(), Some(share.clone())))
+    }
+
+    fn still_waiting(&mut self, server: String, share: Option<Share>, cx: &mut Context<Self>) {
         if !matches!(self.showing, Some(Showing::Connecting(_))) {
-            self.send(Command::Check(share.clone()));
-            self.show(Some(Showing::Waiting(share)), cx);
+            if let Some(share) = share.clone() {
+                self.send(Command::Check(share));
+            }
+            self.show(Some(Showing::Waiting { server, share }), cx);
         }
     }
 
@@ -60,9 +72,20 @@ impl NetworkPart {
     }
 
     pub(crate) fn unreadable(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if self.arriving.as_deref() == Some(path) {
-            self.arriving = None;
+        let arrived = self.arriving.take_if(|(at, _)| at == path);
+        if arrived
+            .as_ref()
+            .is_some_and(|(_, from)| *from == From::AddressBar)
+        {
             self.type_again(cx);
+        }
+        if let Some(server) = server_at(path) {
+            if arrived.is_some() {
+                self.failed(server.name, (Said::Failed, None), cx);
+            } else if self.connecting().is_none() {
+                self.open_server(server, cx);
+            }
+            return;
         }
         if let Some(share) = self.share_holding(path) {
             self.send(Command::Check(share.clone()));
@@ -108,7 +131,10 @@ impl NetworkPart {
             .is_some_and(|here| self.share_holding(&here).is_some_and(|on| on == share));
         let shown = matches!(
             &self.showing,
-            Some(Showing::Gone { share: gone, .. } | Showing::Waiting(gone)) if gone == share
+            Some(
+                Showing::Gone { share: gone, .. }
+                | Showing::Waiting { share: Some(gone), .. },
+            ) if gone == share
         );
         if !(here || shown || going.is_some()) {
             return;

@@ -343,6 +343,12 @@ impl WindowParts {
             .any(|part| part.open_entry(entry, path, cx))
     }
 
+    pub fn enters(&self, folder: &Path, new_tab: bool, cx: &mut App) -> bool {
+        self.opened
+            .iter()
+            .any(|part| part.enters(folder, new_tab, cx))
+    }
+
     pub fn addressed(&self, address: Option<&str>, cx: &mut App) -> bool {
         self.opened.iter().any(|part| part.addressed(address, cx))
     }

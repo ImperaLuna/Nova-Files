@@ -1,6 +1,6 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use nova_files_api::Password;
+use nova_files_api::{HiddenFiles, Listing, ListingId, Order, Password};
 use nova_files_network_api::AskLogin;
 use nova_files_test_folder::TestFolder;
 
@@ -29,6 +29,11 @@ impl NetworkService for Handle {
 
     fn connect(&self, share: &Share, ask: AskLogin) -> Result<PathBuf, NetworkFailure> {
         (self.0.connects)(share, &ask)
+    }
+
+    fn shares(&self, server: &Server, ask: AskLogin) -> Result<Vec<String>, NetworkFailure> {
+        (self.0.connects)(&server.share("ADMIN$"), &ask)?;
+        Ok(vec!["photos".to_owned(), "ADMIN$".to_owned()])
     }
 
     fn disconnect(&self, share: &Share) -> Result<(), NetworkFailure> {
@@ -138,12 +143,17 @@ fn asks_again(client: &Client) -> bool {
 }
 
 fn done(result: Result<PathBuf, NetworkFailure>) -> Event {
+    let result = result.map(Opened::Folder);
     Event::Connected { id: FIRST, result }
+}
+
+fn target(name: &str) -> Target {
+    Target::Share(share(name))
 }
 
 fn connect(store: &Store, client: &Client, name: &str) {
     store
-        .connect((ME, FIRST), &client.events, &share(name))
+        .connect((ME, FIRST), &client.events, &target(name))
         .unwrap();
 }
 
@@ -325,12 +335,12 @@ fn a_second_window_shares_the_connect_and_takes_over_its_question() {
     connect(&store, &first, "media");
     assert_eq!(asks(&first), FIRST);
     store
-        .connect((OTHER, SECOND), &second.events, &share("media"))
+        .connect((OTHER, SECOND), &second.events, &target("media"))
         .unwrap();
     assert_eq!(asks(&second), SECOND, "whoever asked last is asked");
     store.cancel((ME, FIRST));
     store.login((OTHER, SECOND), &login("right", false));
-    let result = Ok(folder("media"));
+    let result = Ok(Opened::Folder(folder("media")));
     let id = SECOND;
     assert_eq!(second.next(), Event::Connected { id, result });
     assert!(first.heard.try_recv().is_err());
@@ -357,12 +367,12 @@ fn asking_again_after_giving_up_starts_over() {
     store.cancel((ME, FIRST));
     waits.recv_timeout(WAIT).unwrap();
     store
-        .connect((ME, SECOND), &client.events, &share("media"))
+        .connect((ME, SECOND), &client.events, &target("media"))
         .unwrap();
     go.send(()).unwrap();
     assert_eq!(asks(&client), SECOND);
     store.login((ME, SECOND), &login("right", false));
-    let result = Ok(folder("media"));
+    let result = Ok(Opened::Folder(folder("media")));
     assert_eq!(client.next(), Event::Connected { id: SECOND, result });
 }
 
@@ -393,11 +403,93 @@ fn the_window_before_is_asked_again_when_the_last_one_gives_up() {
     connect(&store, &first, "media");
     assert_eq!(asks(&first), FIRST);
     store
-        .connect((OTHER, SECOND), &second.events, &share("media"))
+        .connect((OTHER, SECOND), &second.events, &target("media"))
         .unwrap();
     assert_eq!(asks(&second), SECOND);
     store.cancel((OTHER, SECOND));
     assert_eq!(asks(&first), FIRST);
     store.login((ME, FIRST), &login("right", false));
     assert_eq!(first.next(), done(Ok(folder("media"))));
+}
+
+fn nas() -> Server {
+    share("any").on()
+}
+
+fn listed(store: &Store) -> nova_files_api::Event {
+    let (sender, heard) = mpsc::channel::<nova_files_api::Event>();
+    let icons: Arc<dyn nova_files_disk::ports::Icons> = Arc::new(NoIcons);
+    let client = nova_files_entries_core::Client::new(Arc::new(sender), None, &icons);
+    let shown = (Order::default(), HiddenFiles::Left);
+    store.list(&client, (ListingId(1), nas()), shown);
+    heard.recv_timeout(WAIT).unwrap()
+}
+
+struct NoIcons;
+
+impl nova_files_disk::ports::Icons for NoIcons {
+    fn of(&self, _: &std::ffi::OsStr, _: nova_files_api::EntryKind) -> nova_files_api::FileIcon {
+        nova_files_api::FileIcon::BuiltIn(nova_files_api::IconKind::Folder)
+    }
+
+    fn kind_name(&self, _: &std::ffi::OsStr, _: nova_files_api::EntryKind) -> Option<Arc<str>> {
+        None
+    }
+
+    fn follow_desktop(&self, _: &[String]) {}
+}
+
+#[test]
+fn a_server_logs_in_once_then_lists_its_shares_and_opens_them() {
+    let (store, _) = store(Box::new(takes_the_right_password));
+    let client = Client::new();
+    store.listen(ME, &client.events).unwrap();
+    client.list();
+    let unread = listed(&store);
+    assert!(
+        matches!(&unread, nova_files_api::Event::FolderUnreadable { path, .. } if path == Path::new("smb://nas")),
+        "a list never asks for a login: {unread:?}"
+    );
+
+    let to = Target::Server(nas());
+    store.connect((ME, FIRST), &client.events, &to).unwrap();
+    assert!(!asks_again(&client));
+    store.login((ME, FIRST), &login("right", true));
+    let result = Ok(Opened::Shares);
+    assert_eq!(
+        client.next(),
+        Event::Connected { id: FIRST, result },
+        "a server isn't kept under Drives"
+    );
+
+    let nova_files_api::Event::FolderListed(Listing { path, entries, .. }) = listed(&store) else {
+        panic!("no list")
+    };
+    let names: Vec<_> = entries.iter().map(|entry| entry.name.clone()).collect();
+    assert_eq!((path, names), ("smb://nas".into(), vec!["photos".into()]));
+    connect(&store, &client, "photos");
+    assert_eq!(client.next(), done(Ok(folder("photos"))));
+}
+
+#[test]
+fn a_login_for_a_list_outlives_another_server_s_shares() {
+    let (store, scripted) = store(Box::new(takes_the_right_password));
+    let client = Client::new();
+    let to = Target::Server(nas());
+    store.connect((ME, FIRST), &client.events, &to).unwrap();
+    asks_again(&client);
+    store.login((ME, FIRST), &login("right", false));
+    client.next();
+    store.listen(ME, &client.events).unwrap();
+    client.list();
+    let other = Connected {
+        share: Share::new("pi", None, "x", None),
+        folder: folder("x"),
+    };
+    scripted.report(vec![other]);
+    scripted.report(Vec::new());
+    client.list();
+    client.list();
+    connect(&store, &client, "photos");
+    assert_eq!(client.next(), done(Ok(folder("photos"))));
 }

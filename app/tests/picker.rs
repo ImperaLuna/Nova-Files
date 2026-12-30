@@ -576,7 +576,7 @@ async fn going_elsewhere_before_a_save_is_checked_drops_it(cx: &mut TestAppConte
     });
     wait_for_folder(&view, cx, &projects).await;
 
-    view.update(cx, |view, _| view.go_up());
+    view.update(cx, MainWindow::go_up);
     wait_for_folder(&view, cx, tree.path()).await;
     cx.run_until_parked();
     assert!(answers.try_recv().is_err());
@@ -712,7 +712,7 @@ async fn going_elsewhere_before_a_typed_folder_opens_drops_it(cx: &mut TestAppCo
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("mine.txt");
 
-    view.update(cx, |view, _| view.go_up());
+    view.update(cx, MainWindow::go_up);
     wait_for_folder(&view, cx, &projects).await;
     cx.run_until_parked();
     assert_eq!(name(&view, cx).as_deref(), Some("mine.txt"));
