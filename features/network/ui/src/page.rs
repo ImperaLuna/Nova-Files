@@ -61,18 +61,26 @@ impl NetworkPart {
             return false;
         };
         let share = server.share(&name.to_string_lossy());
+        if new_tab {
+            self.open_in_tab(share, cx);
+            return true;
+        }
         let shown = ShownShare {
             folder: self.folder_of(&share).map(Path::to_path_buf),
             share,
             kept: false,
         };
-        let from = if new_tab {
-            From::RowInNewTab
-        } else {
-            From::Row
-        };
-        self.open(&shown, from, cx);
+        self.open(&shown, From::Row, cx);
         true
+    }
+
+    pub(crate) fn wants_list(&self, server: &Server, cx: &App) -> bool {
+        let entries = self.host.entries.read(cx);
+        [entries.going(), entries.location()]
+            .into_iter()
+            .flatten()
+            .filter_map(Location::page::<SharesPage>)
+            .any(|page| page.server == *server)
     }
 
     pub(crate) fn hides(&self, entry: &Entry, cx: &App) -> bool {

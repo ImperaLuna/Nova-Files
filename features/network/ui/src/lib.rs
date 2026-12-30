@@ -6,8 +6,10 @@ mod island;
 mod login;
 mod page;
 mod rows;
+mod several;
 mod waiting;
 
+use std::collections::VecDeque;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -39,6 +41,7 @@ pub struct NetworkPart {
     copies: Copies,
     waiting: Option<Waiting>,
     arriving: Option<(PathBuf, From)>,
+    several: Option<VecDeque<Share>>,
     _watching: Vec<Subscription>,
 }
 
@@ -207,6 +210,7 @@ impl NetworkPart {
 
     fn left(&mut self, cx: &mut Context<Self>) {
         self.arriving = None;
+        self.several = None;
         self.show(None, cx);
     }
 
@@ -224,10 +228,15 @@ impl NetworkPart {
         if let Some(share) = self.share_holding(&listing.path).cloned() {
             self.answers(&share, cx);
         }
-        let lists = page::server_at(&listing.path).is_some();
-        if lists && matches!(self.showing, Some(Showing::Failed { .. })) {
+        let server = page::server_at(&listing.path);
+        let about = matches!(
+            (&self.showing, server),
+            (Some(Showing::Failed { name, .. }), Some(server)) if *name == server.name
+        );
+        if about {
             self.show(None, cx);
         }
+        self.arrived_in_tab(cx);
     }
 
     fn dims(&self, entry: &Entry, cx: &App) -> bool {
@@ -262,6 +271,7 @@ impl Part for NetworkPart {
             copies: Copies::default(),
             waiting: None,
             arriving: None,
+            several: None,
             _watching: vec![left, going],
         }
     }

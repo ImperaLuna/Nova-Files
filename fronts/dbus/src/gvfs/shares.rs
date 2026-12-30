@@ -34,7 +34,7 @@ enum Heard {
 
 struct Listener(Sender<Heard>);
 
-#[interface(name = "org.gtk.vfs.Enumerator")]
+#[interface(name = "org.gtk.vfs.Enumerator", spawn = false)]
 impl Listener {
     fn got_info(&self, infos: Vec<Info>) {
         let names = infos

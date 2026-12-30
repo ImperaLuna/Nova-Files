@@ -591,6 +591,10 @@ impl Net<'_> {
 
     fn list_fails(&mut self) {
         let id = self.list_asked();
+        self.tell_unread(id);
+    }
+
+    fn tell_unread(&self, id: ListingId) {
         self.core.send(Event::FolderUnreadable {
             id,
             path: "smb://nas".into(),
@@ -746,4 +750,46 @@ fn a_share_in_the_list_offers_nothing_that_changes_files(cx: &mut TestAppContext
             .collect();
         assert_eq!(labels, ["Open", "Open in new tab", "Preview"]);
     });
+}
+
+#[gpui::test]
+fn a_list_that_fails_after_it_was_left_changes_nothing(cx: &mut TestAppContext) {
+    let mut net = Net::in_media(cx);
+    net.click("up");
+    let id = net.list_asked();
+    net.click("place-start");
+    net.tell_unread(id);
+    assert_eq!((net.sent(), net.says()), (vec![], None));
+    assert!(net.view.read_with(net.cx, |view, _| view.is_on_start()));
+}
+
+#[gpui::test]
+fn several_shares_open_one_after_the_other(cx: &mut TestAppContext) {
+    let mut net = Net::at_the_list(cx, network(&["media"], &[]));
+    net.cx.simulate_keystrokes("ctrl-a enter");
+    net.cx.run_until_parked();
+    let (id, share) = net.connect_sent();
+    assert_eq!(share.name, "c$");
+    let result = Err(NetworkFailure::Failed("denied".to_owned()));
+    net.tell(NetworkEvent::Connected { id, result });
+    net.arrive(MEDIA);
+    let (id, share) = net.connect_sent();
+    assert_eq!(share.name, "photos");
+    net.connected(id, Opened::Folder("/net/photos".into()));
+    net.arrive("/net/photos");
+    assert_eq!(net.view.read_with(net.cx, |view, _| view.tab_count()), 3);
+    assert_eq!((net.sent(), net.says()), (vec![], None));
+}
+
+#[gpui::test]
+fn giving_up_one_of_several_shares_gives_up_the_rest(cx: &mut TestAppContext) {
+    let mut net = Net::at_the_list(cx, network(&[], &[]));
+    net.cx.simulate_keystrokes("ctrl-a enter");
+    net.cx.run_until_parked();
+    let (id, _) = net.connect_sent();
+    net.click("island-cancel");
+    assert_eq!(net.sent(), [NetworkCommand::Cancel(id)]);
+    net.cx.simulate_keystrokes("f5");
+    net.list_arrives();
+    assert_eq!(net.sent(), []);
 }

@@ -145,6 +145,9 @@ impl NetworkPart {
                     )
                     .ok();
                 }
+                if from == From::RowInNewTab && self.open_next(cx) {
+                    return;
+                }
                 let server = connecting.address.to.server();
                 if let Some((said, offers)) = Said::of(&failure, connecting) {
                     self.failed(server.name, (said, offers), cx);
@@ -184,6 +187,7 @@ impl NetworkPart {
             Some(Showing::Connecting(connecting)) => Some(connecting.from),
             _ => None,
         };
+        self.several = None;
         self.show(None, cx);
         from
     }

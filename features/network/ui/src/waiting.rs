@@ -80,6 +80,9 @@ impl NetworkPart {
             self.type_again(cx);
         }
         if let Some(server) = server_at(path) {
+            if !self.wants_list(&server, cx) {
+                return;
+            }
             if arrived.is_some() {
                 self.failed(server.name, (Said::Failed, None), cx);
             } else if self.connecting().is_none() {
@@ -90,6 +93,7 @@ impl NetworkPart {
         if let Some(share) = self.share_holding(path) {
             self.send(Command::Check(share.clone()));
         }
+        self.arrived_in_tab(cx);
     }
 
     pub(crate) fn checked(&mut self, share: &Share, answers: bool, cx: &mut Context<Self>) {
