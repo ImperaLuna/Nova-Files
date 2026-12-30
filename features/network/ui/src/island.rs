@@ -5,7 +5,7 @@ use gpui::{
     IntoElement as _, ParentElement as _, Rgba, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, transparent_black,
 };
-use nova_files_network_api::{NetworkFailure, Share, Target};
+use nova_files_network_api::{NetworkFailure, Target};
 use nova_files_shell::assets::Icon;
 use nova_files_shell::island::look::{floating, label, square, worded};
 use nova_files_shell::theme::{Colors, radius, size, text};
@@ -119,10 +119,10 @@ impl NetworkPart {
                 };
                 (share.server.clone(), words.into())
             }
-            Showing::Copying { share, items } => {
+            Showing::Copying { target, items } => {
                 let items = format::count(*items, format::ITEM, format::ITEMS);
                 (
-                    share.label().to_owned(),
+                    target.label().to_owned(),
                     format!(": still copying {items}").into(),
                 )
             }
@@ -177,18 +177,21 @@ pub fn island(
                 .into_any_element(),
         ],
         Showing::Gone { checking: true, .. } => vec![said],
-        Showing::Gone { share, .. } => vec![
+        Showing::Gone { row, .. } => vec![
             said,
-            disconnect(share.clone(), colors.text, &colors, cx),
+            {
+                let anyway = matches!(row, Target::Share(_));
+                disconnect((row.clone(), anyway), colors.text, &colors, cx)
+            },
             worded("island-reconnect", RECONNECT, &colors)
                 .text_color(colors.accept)
                 .on_click(cx.listener(|part, _: &ClickEvent, _, cx| part.reconnect(cx)))
                 .into_any_element(),
         ],
-        Showing::Copying { share, .. } => vec![
+        Showing::Copying { target, .. } => vec![
             said,
             cancel(&colors, cx),
-            disconnect(share.clone(), colors.danger, &colors, cx),
+            disconnect((target.clone(), true), colors.danger, &colors, cx),
         ],
     };
     Some(floating(shown, None, &colors).into_any_element())
@@ -212,11 +215,16 @@ fn cancel(colors: &Colors, cx: &Context<NetworkPart>) -> AnyElement {
         .into_any_element()
 }
 
-fn disconnect(share: Share, tint: Rgba, colors: &Colors, cx: &Context<NetworkPart>) -> AnyElement {
+fn disconnect(
+    (target, anyway): (Target, bool),
+    tint: Rgba,
+    colors: &Colors,
+    cx: &Context<NetworkPart>,
+) -> AnyElement {
     worded("island-disconnect", DISCONNECT, colors)
         .text_color(tint)
         .on_click(cx.listener(move |part, _: &ClickEvent, _, cx| {
-            part.disconnect(share.clone(), true, cx);
+            part.disconnect(target.clone(), anyway, cx);
         }))
         .into_any_element()
 }

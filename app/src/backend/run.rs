@@ -229,20 +229,20 @@ fn network(
             network.cancel((client, id));
             Ok(())
         }
-        network_api::Command::Disconnect { share, anyway } => {
-            let copies = network.copies_in(&share, &setup.jobs.running());
+        network_api::Command::Disconnect { target, anyway } => {
+            let copies = network.copies_in(&target, &setup.jobs.running());
             if copies.items > 0 && !anyway {
                 let items = copies.items;
                 let result = Err(network_api::NetworkFailure::Copying { items });
-                return events.deliver(network_api::Event::Disconnected { share, result });
+                return events.deliver(network_api::Event::Disconnected { target, result });
             }
             for job in copies.jobs {
                 setup.jobs.cancel(job);
             }
-            network.disconnect(events, share)
+            network.disconnect(events, target)
         }
-        network_api::Command::Keep { share, keep } => {
-            network.keep(share, keep);
+        network_api::Command::Keep { target, keep } => {
+            network.keep(target, keep);
             Ok(())
         }
         network_api::Command::Check(share) => network.check(events, share),

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use gpui::Context;
 use nova_files_api::ListingId;
-use nova_files_network_api::{Command, Share};
+use nova_files_network_api::{Command, Server, Share, Target};
 use nova_files_shell::{Location, Navigator};
 
 use crate::connecting::From;
@@ -16,6 +16,10 @@ pub const SHOWS_AFTER: Duration = Duration::from_secs(1);
 pub struct Waiting {
     listing: ListingId,
     _timer: Timer,
+}
+
+fn wants_a_list(wanted: Option<&Location>) -> bool {
+    wanted.is_some_and(|wanted| wanted.page::<SharesPage>().is_some())
 }
 
 impl NetworkPart {
@@ -105,32 +109,58 @@ impl NetworkPart {
             let wanted = match &mut self.showing {
                 Some(Showing::Gone {
                     share: gone,
+                    row,
+                    checking,
                     wanted,
-                    ..
-                }) if gone.same_folder(share) => Some(wanted.take()),
+                }) if gone.same_folder(share)
+                    || (*checking && wants_a_list(wanted.as_ref()) && row.holds(share)) =>
+                {
+                    Some(wanted.take())
+                }
                 _ => None,
             };
+            if wanted.is_some() {
+                self.show(None, cx);
+            }
             self.answers(share, cx);
             match wanted {
-                Some(Some(folder)) => self.go(folder, cx),
+                Some(Some(place)) => self.go(place, cx),
                 Some(None) => self.host.nav.update(cx, Navigator::reload),
                 None => {}
             }
             return;
         }
         if !self.is_gone(share) {
+            let server = share.on();
+            let first = !self.gone.iter().any(|gone| gone.same_server(share));
             self.gone.push(share.clone());
+            if first {
+                self.check_others_on(&server);
+            }
         }
         self.show_gone(share, cx);
+    }
+
+    fn check_others_on(&self, server: &Server) {
+        let others = self
+            .connected_on(server)
+            .map(|connected| &connected.share)
+            .filter(|share| !self.is_gone(share));
+        for other in others {
+            self.send(Command::Check(other.clone()));
+        }
     }
 
     fn show_gone(&mut self, share: &Share, cx: &mut Context<Self>) {
         let entries = self.host.entries.read(cx);
         let going = entries
             .going()
-            .and_then(Location::folder)
-            .filter(|folder| self.share_holding(folder).is_some_and(|on| on == share))
-            .map(Path::to_path_buf);
+            .filter(|going| {
+                let folder = going.folder();
+                let on = folder.and_then(|folder| self.share_holding(folder));
+                on.is_some_and(|on| on == share)
+            })
+            .cloned();
         let here = self
             .here(cx)
             .is_some_and(|here| self.share_holding(&here).is_some_and(|on| on == share));
@@ -150,44 +180,64 @@ impl NetworkPart {
         if self.connecting().is_some() {
             return;
         }
-        let kept = match &self.showing {
-            Some(Showing::Gone { wanted, .. }) => wanted.clone(),
-            _ => None,
+        let (kept, row) = match &self.showing {
+            Some(Showing::Gone {
+                share: gone,
+                wanted,
+                row,
+                ..
+            }) => (wanted.clone(), (gone == share).then(|| row.clone())),
+            _ => (None, None),
         };
         let gone = Showing::Gone {
             share: share.clone(),
+            row: row.unwrap_or_else(|| self.row_of(share)),
             checking: false,
             wanted: going.or(kept),
         };
         self.show(Some(gone), cx);
     }
 
-    pub(crate) fn ask_about(&mut self, share: Share, cx: &mut Context<Self>) {
-        let wanted = self
-            .connected_as(&share)
-            .map(|connected| connected.start.clone());
+    pub(crate) fn ask_about(
+        &mut self,
+        share: Share,
+        (row, wanted): (Target, Location),
+        cx: &mut Context<Self>,
+    ) {
         let gone = Showing::Gone {
             share,
+            row,
             checking: false,
-            wanted,
+            wanted: Some(wanted),
         };
         self.show(Some(gone), cx);
     }
 
     pub(crate) fn reconnect(&mut self, cx: &mut Context<Self>) {
         if let Some(Showing::Gone {
-            share, checking, ..
+            share,
+            checking,
+            wanted,
+            ..
         }) = &mut self.showing
         {
             *checking = true;
             let share = share.clone();
-            self.send(Command::Check(share));
+            if wants_a_list(wanted.as_ref()) {
+                self.check_gone_on(&share.on());
+            } else {
+                self.send(Command::Check(share));
+            }
             cx.notify();
         }
     }
 
     pub(crate) fn answers(&mut self, share: &Share, cx: &mut Context<Self>) {
+        let was_gone = self.is_gone(share);
         self.gone.retain(|gone| !gone.same_folder(share));
+        if was_gone {
+            self.check_gone_on(&share.on());
+        }
         self.broken.retain(|broken| !broken.same_folder(share));
         let about = matches!(
             &self.showing,

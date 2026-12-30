@@ -219,6 +219,41 @@ impl Server {
 }
 
 impl Target {
+    /// Whether both are the same shared folder or the same server, whoever
+    /// connects to it, as [`Share::same_folder`] and [`Server::same_server`]
+    /// tell.
+    pub fn same_place(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Share(share), Self::Share(other)) => share.same_folder(other),
+            (Self::Server(server), Self::Server(other)) => server.same_server(other),
+            (Self::Share(_), Self::Server(_)) | (Self::Server(_), Self::Share(_)) => false,
+        }
+    }
+
+    /// Whether `share` is this share, or on this server.
+    pub fn holds(&self, share: &Share) -> bool {
+        match self {
+            Self::Share(this) => this.same_folder(share),
+            Self::Server(server) => server.same_server(&share.on()),
+        }
+    }
+
+    /// The address, which [`read`] reads back as it.
+    pub fn address(&self) -> String {
+        match self {
+            Self::Share(share) => share.address(),
+            Self::Server(server) => server.address(),
+        }
+    }
+
+    /// What a person calls it.
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Share(share) => share.label(),
+            Self::Server(server) => &server.name,
+        }
+    }
+
     /// The server, or the one the share is on.
     pub fn server(&self) -> Server {
         match self {
