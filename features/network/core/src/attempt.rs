@@ -2,15 +2,31 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use nova_files_api::{ClientId, EventSink};
-use nova_files_network_api::{ConnectId, Login, LoginAsked, Target};
+use nova_files_network_api::{Answer, ConnectId, Login, LoginAsked, Target};
 
 pub type Asking = (ClientId, ConnectId);
 pub type Events = Arc<dyn EventSink>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum About {
+    Login,
+    Key,
+}
+
+impl About {
+    const fn takes(self, answer: &Answer) -> bool {
+        match answer {
+            Answer::Trust => matches!(self, Self::Key),
+            Answer::Login(_) | Answer::Guest => matches!(self, Self::Login),
+            Answer::GiveUp => true,
+        }
+    }
+}
+
 pub struct Attempt {
     pub to: Target,
     askers: Vec<(Asking, Events)>,
-    question: Option<(Asking, Sender<Login>)>,
+    question: Option<(Asking, About, Sender<Answer>)>,
     given_up: bool,
 }
 
@@ -31,22 +47,25 @@ impl Attempt {
 
     pub fn leave(&mut self, leaves: impl Fn(Asking) -> bool) {
         self.askers.retain(|(asking, _)| !leaves(*asking));
-        self.question.take_if(|(asking, _)| leaves(*asking));
+        self.question.take_if(|(asking, ..)| leaves(*asking));
     }
 
-    pub fn answer(&mut self, asking: Asking, login: &Login) {
-        if let Some((_, answers)) = self.question.take_if(|(asked, _)| *asked == asking) {
-            answers.send(login.clone()).ok();
+    pub fn answer(&mut self, asking: Asking, answer: &Answer) {
+        let answered = self
+            .question
+            .take_if(|(asked, about, _)| *asked == asking && about.takes(answer));
+        if let Some((.., answers)) = answered {
+            answers.send(answer.clone()).ok();
         }
     }
 
-    pub fn ask(&mut self) -> Option<(Asking, Events, Receiver<Login>)> {
+    pub fn ask(&mut self, about: About) -> Option<(Asking, Events, Receiver<Answer>)> {
         let Some((asking, events)) = self.askers.last() else {
             self.given_up = true;
             return None;
         };
         let (answers, answered) = mpsc::channel();
-        self.question = Some((*asking, answers));
+        self.question = Some((*asking, about, answers));
         Some((*asking, Arc::clone(events), answered))
     }
 
@@ -63,7 +82,7 @@ impl Attempt {
 pub struct Tried {
     guest: bool,
     known: bool,
-    asked: bool,
+    asked: Vec<Option<String>>,
     pub typed: Option<Login>,
 }
 
@@ -80,14 +99,18 @@ impl Tried {
             self.guest = true;
             return Next::Guest;
         }
-        let usable = known.filter(|known| asked.picks_name || known.name == asked.name);
+        let usable = known
+            .filter(|_| asked.question.is_none())
+            .filter(|known| asked.picks_name || known.name == asked.name);
         if let Some(login) = usable.filter(|_| !self.known) {
             self.known = true;
             return Next::Known(login.clone());
         }
-        Next::Ask {
-            again: std::mem::replace(&mut self.asked, true),
-        }
+        let same = self.asked.contains(&asked.question);
+        let password_again = asked.can_remember && self.asked.contains(&None);
+        let again = same || password_again;
+        self.asked.push(asked.question.clone());
+        Next::Ask { again }
     }
 }
 
@@ -111,6 +134,7 @@ mod tests {
             picks_name,
             can_remember: true,
             guest,
+            question: None,
         }
     }
 
@@ -144,5 +168,36 @@ mod tests {
             tried.next(&asked, Some(&login("me"))),
             Next::Known(login("me"))
         );
+    }
+
+    #[test]
+    fn a_question_goes_to_the_person_and_only_the_same_one_is_asked_again() {
+        let mut tried = Tried::default();
+        let question = |words: &str| LoginAsked {
+            question: Some(words.to_owned()),
+            can_remember: false,
+            ..asked("me", false, false)
+        };
+        let mut next = |words| tried.next(&question(words), Some(&login("me")));
+        assert_eq!(next("Password"), Next::Ask { again: false });
+        assert_eq!(next("Code"), Next::Ask { again: false });
+        assert_eq!(next("Code"), Next::Ask { again: true });
+    }
+
+    #[test]
+    fn a_password_asked_for_again_in_other_words_was_wrong_but_a_code_is_new() {
+        let then = |can_remember| {
+            let mut tried = Tried::default();
+            let first = asked("", true, false);
+            assert_eq!(tried.next(&first, None), Next::Ask { again: false });
+            let second = LoginAsked {
+                question: Some("Enter it".to_owned()),
+                can_remember,
+                ..asked("me", false, false)
+            };
+            tried.next(&second, None)
+        };
+        assert_eq!(then(true), Next::Ask { again: true });
+        assert_eq!(then(false), Next::Ask { again: false });
     }
 }

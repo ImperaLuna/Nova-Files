@@ -17,7 +17,8 @@ use std::sync::Arc;
 use gpui::{App, Context, SharedString, Subscription, Task, WeakEntity};
 use nova_files_api::{Entry, Event as BaseEvent, Listing};
 use nova_files_network_api::{
-    Command, ConnectId, Event, NetworkFailure, NetworkList, Server, Share,
+    Address, Command, ConnectId, Connected, Event, NetworkFailure, NetworkList, Scheme, Server,
+    Share,
 };
 use nova_files_shell::assets::Icon;
 use nova_files_shell::{FolderRoot, Host, Location, NavEvent, Part, SidebarAt, Slots};
@@ -68,7 +69,7 @@ enum Showing {
 }
 
 enum Offer {
-    Retry(Connecting),
+    Retry(Address, From),
     Shares(Server),
 }
 
@@ -112,19 +113,21 @@ impl NetworkPart {
     }
 
     fn share_holding(&self, folder: &Path) -> Option<&Share> {
+        self.holding(folder).map(|connected| &connected.share)
+    }
+
+    fn holding(&self, folder: &Path) -> Option<&Connected> {
         self.list
             .connected
             .iter()
             .find(|connected| folder.starts_with(&connected.folder))
-            .map(|connected| &connected.share)
     }
 
-    fn folder_of(&self, share: &Share) -> Option<&Path> {
+    fn connected_as(&self, share: &Share) -> Option<&Connected> {
         self.list
             .connected
             .iter()
             .find(|connected| connected.share.same_folder(share))
-            .map(|connected| connected.folder.as_path())
     }
 
     fn is_gone(&self, share: &Share) -> bool {
@@ -135,6 +138,7 @@ impl NetworkPart {
         match event {
             Event::Network(list) => self.list_arrived(list, cx),
             Event::LoginNeeded { id, asked, again } => self.login_needed(id, asked, again, cx),
+            Event::KeyUnknown { id, fingerprint } => self.key_unknown(id, fingerprint, cx),
             Event::Connected { id, result } => self.connected(id, result, cx),
             Event::Disconnected { share, result } => match result {
                 Ok(()) => {}
@@ -143,7 +147,7 @@ impl NetworkPart {
                 }
                 Err(failure) => {
                     writeln!(io::stderr(), "nova-files: {share:?} stays: {failure:?}").ok();
-                    let words = format!("Couldn't disconnect {}", share.name);
+                    let words = format!("Couldn't disconnect {}", share.label());
                     self.host
                         .island
                         .update(cx, |island, cx| island.note(words, None, cx));
@@ -156,8 +160,11 @@ impl NetworkPart {
 
     fn list_arrived(&mut self, list: Arc<NetworkList>, cx: &mut Context<Self>) {
         let here = self.here(cx);
-        let before = here.as_deref().and_then(|here| self.share_holding(here));
-        let left = before.cloned();
+        let before = here.as_deref().and_then(|here| {
+            let connected = self.holding(here)?;
+            let inside = here.strip_prefix(&connected.folder).ok()?.to_path_buf();
+            Some((connected.share.clone(), inside))
+        });
         self.list = list;
         let connected = &self.list.connected;
         let picker = self.host.scene(cx).picker;
@@ -165,17 +172,24 @@ impl NetworkPart {
             .retain(|gone| connected.iter().any(|now| now.share.same_folder(gone)));
         let roots = connected.iter().map(|connected| FolderRoot {
             at: connected.folder.clone(),
-            label: connected.share.name.clone().into(),
+            label: connected.share.label().to_owned().into(),
             icon: Icon::Network,
-            within: Some((
-                connected.share.server.clone().into(),
-                (!picker).then(|| place(connected.share.on())),
-            )),
+            within: (connected.share.scheme == Scheme::Smb).then(|| {
+                (
+                    connected.share.server.clone().into(),
+                    (!picker).then(|| place(connected.share.on())),
+                )
+            }),
             address: connected.share.address(),
         });
         self.host.rules.set_roots(OWNER, roots.collect());
-        if left.is_some_and(|share| self.folder_of(&share).is_none()) {
-            self.show(None, cx);
+        let left = before.filter(|(share, _)| self.connected_as(share).is_none());
+        if let Some((share, inside)) = left {
+            if self.list.lost.iter().any(|lost| lost.same_folder(&share)) {
+                self.lost(share, inside, cx);
+            } else {
+                self.show(None, cx);
+            }
             self.go(self.host.home.clone(), cx);
         }
     }

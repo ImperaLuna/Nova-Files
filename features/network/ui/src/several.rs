@@ -1,5 +1,4 @@
 use std::collections::VecDeque;
-use std::path::Path;
 
 use gpui::Context;
 use nova_files_network_api::Share;
@@ -24,7 +23,7 @@ impl NetworkPart {
             return false;
         };
         let shown = ShownShare {
-            folder: self.folder_of(&share).map(Path::to_path_buf),
+            connected: self.connected_as(&share).cloned(),
             kept: false,
             share,
         };

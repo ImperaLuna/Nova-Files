@@ -52,11 +52,6 @@ impl Net<'_> {
         })
     }
 
-    fn connected(&self, id: ConnectId, opened: Opened) {
-        let result = Ok(opened);
-        self.tell(NetworkEvent::Connected { id, result });
-    }
-
     fn at_the_list(cx: &mut TestAppContext, list: NetworkEvent) -> Net<'_> {
         let mut net = Net::open(cx, list);
         net.type_address("smb://nas");
@@ -88,7 +83,7 @@ fn a_server_lists_its_shares_and_each_opens(cx: &mut TestAppContext) {
     let (id, share) = net.connect_sent();
     assert_eq!(share, media());
     net.core.send(network(&["photos", "media"], &[]));
-    net.connected(id, Opened::Folder(MEDIA.into()));
+    net.connected(id, opened(MEDIA));
     net.arrive(MEDIA);
 
     net.click("up");
@@ -109,7 +104,7 @@ fn a_share_from_the_list_opens_in_a_new_tab(cx: &mut TestAppContext) {
     net.cx.run_until_parked();
     let (id, _) = net.connect_sent();
     assert_eq!(net.view.read_with(net.cx, |view, _| view.tab_count()), 1);
-    net.connected(id, Opened::Folder(MEDIA.into()));
+    net.connected(id, opened(MEDIA));
     net.arrive(MEDIA);
     assert_eq!(net.view.read_with(net.cx, |view, _| view.tab_count()), 2);
 }
@@ -217,7 +212,7 @@ fn several_shares_open_one_after_the_other(cx: &mut TestAppContext) {
     net.arrive(MEDIA);
     let (id, share) = net.connect_sent();
     assert_eq!(share.name, "photos");
-    net.connected(id, Opened::Folder("/net/photos".into()));
+    net.connected(id, opened("/net/photos"));
     net.arrive("/net/photos");
     assert_eq!(net.view.read_with(net.cx, |view, _| view.tab_count()), 3);
     assert_eq!((net.sent(), net.says()), (vec![], None));
@@ -244,7 +239,7 @@ fn opening_something_else_drops_the_shares_still_to_open(cx: &mut TestAppContext
     net.connect_sent();
     net.type_address("smb://pi/x");
     let (id, _) = net.connect_sent();
-    net.connected(id, Opened::Folder("/net/x".into()));
+    net.connected(id, opened("/net/x"));
     net.arrive("/net/x");
     assert_eq!(net.sent(), []);
     assert_eq!(net.view.read_with(net.cx, |view, _| view.tab_count()), 1);

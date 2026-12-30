@@ -1,7 +1,7 @@
 use std::io::{self, Write as _};
 use std::path::PathBuf;
 
-use gpui::Context;
+use gpui::{App, Context};
 use nova_files_network_api::{
     Address, Command, ConnectId, LoginAsked, NetworkFailure, NotAnAddress, Opened, Server, Share,
     Target, address,
@@ -14,6 +14,13 @@ use crate::page::place;
 use crate::{NetworkPart, Offer, Showing};
 
 const ADDRESS: &str = "Address";
+const FIXED_WIDTH_FONTS: [&str; 5] = [
+    "JetBrains Mono",
+    "Noto Sans Mono",
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "Adwaita Mono",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum From {
@@ -27,6 +34,12 @@ pub struct Connecting {
     pub address: Address,
     pub from: From,
     pub card: Option<Card>,
+    pub key: Option<Key>,
+}
+
+pub struct Key {
+    pub fingerprint: String,
+    pub font: Option<&'static str>,
 }
 
 impl NetworkPart {
@@ -81,6 +94,7 @@ impl NetworkPart {
             address,
             from,
             card: None,
+            key: None,
         };
         self.show(Some(Showing::Connecting(connecting)), cx);
     }
@@ -98,11 +112,25 @@ impl NetworkPart {
         if connecting.id != id {
             return;
         }
+        connecting.key = None;
         let before = connecting.card.take();
         let card = Card::new(asked, (again, before), cx);
         let field = card.first_empty(cx);
         connecting.card = Some(card);
         self.host.nav.update(cx, |nav, cx| nav.focus(field, cx));
+    }
+
+    pub(crate) fn key_unknown(&mut self, id: ConnectId, fingerprint: String, cx: &App) {
+        if let Some(Showing::Connecting(connecting)) = &mut self.showing
+            && connecting.id == id
+        {
+            let fonts = cx.text_system().all_font_names();
+            let font = FIXED_WIDTH_FONTS
+                .into_iter()
+                .find(|font| fonts.iter().any(|name| name == font));
+            connecting.card = None;
+            connecting.key = Some(Key { fingerprint, font });
+        }
     }
 
     pub(crate) fn connected(
@@ -122,8 +150,13 @@ impl NetworkPart {
         match result {
             Ok(opened) => {
                 let (at, place) = match opened {
-                    Opened::Folder(folder) => {
-                        let folder = folder.join(&connecting.address.inside);
+                    Opened::Share(connected) => {
+                        let inside = &connecting.address.inside;
+                        let folder = if inside.as_os_str().is_empty() {
+                            connected.start
+                        } else {
+                            connected.folder.join(inside)
+                        };
                         (folder.clone(), Location::Folder(folder))
                     }
                     Opened::Shares => {
@@ -172,6 +205,13 @@ impl NetworkPart {
         self.show(Some(Showing::Failed { name, said, offers }), cx);
     }
 
+    pub(crate) fn lost(&mut self, share: Share, inside: PathBuf, cx: &mut Context<Self>) {
+        let name = share.label().to_owned();
+        let to = Target::Share(share);
+        let again = Offer::Retry(Address { to, inside }, From::Row);
+        self.failed(name, (Said::Gone, Some(again)), cx);
+    }
+
     pub(crate) fn take_offer(&mut self, cx: &mut Context<Self>) {
         if let Some(Showing::Failed {
             offers: Some(offer),
@@ -179,7 +219,7 @@ impl NetworkPart {
         }) = self.showing.take()
         {
             match offer {
-                Offer::Retry(before) => self.connect(before.address, before.from, cx),
+                Offer::Retry(address, from) => self.connect(address, from, cx),
                 Offer::Shares(server) => self.open_server(server, cx),
             }
         }

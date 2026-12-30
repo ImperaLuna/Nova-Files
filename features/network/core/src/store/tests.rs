@@ -1,7 +1,7 @@
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use nova_files_api::{HiddenFiles, Listing, ListingId, Order, Password};
-use nova_files_network_api::AskLogin;
 use nova_files_test_folder::TestFolder;
 
 use super::*;
@@ -10,7 +10,7 @@ const WAIT: Duration = Duration::from_secs(10);
 const ME: ClientId = ClientId(1);
 const FIRST: ConnectId = ConnectId(1);
 
-type Script = Box<dyn Fn(&Share, &AskLogin) -> Result<PathBuf, NetworkFailure> + Send + Sync>;
+type Script = Box<dyn Fn(&Share, &Ask) -> Result<PathBuf, NetworkFailure> + Send + Sync>;
 type Seen = Box<dyn Fn(Vec<Connected>) + Send + Sync>;
 
 struct Scripted {
@@ -27,11 +27,12 @@ impl NetworkService for Handle {
         assert!(lock(&self.0.seen).replace(seen).is_none(), "followed twice");
     }
 
-    fn connect(&self, share: &Share, ask: AskLogin) -> Result<PathBuf, NetworkFailure> {
-        (self.0.connects)(share, &ask)
+    fn connect(&self, share: &Share, ask: Ask) -> Result<Connected, NetworkFailure> {
+        let folder = (self.0.connects)(share, &ask)?;
+        Ok(at(share, folder))
     }
 
-    fn shares(&self, server: &Server, ask: AskLogin) -> Result<Vec<String>, NetworkFailure> {
+    fn shares(&self, server: &Server, ask: Ask) -> Result<Vec<String>, NetworkFailure> {
         (self.0.connects)(&server.share("ADMIN$"), &ask)?;
         Ok(vec!["photos".to_owned(), "ADMIN$".to_owned()])
     }
@@ -83,11 +84,20 @@ fn folder(name: &str) -> PathBuf {
     PathBuf::from(format!("/net/{name}"))
 }
 
-fn connected(name: &str) -> Connected {
+fn at(share: &Share, folder: PathBuf) -> Connected {
     Connected {
-        share: share(name),
-        folder: folder(name),
+        share: share.clone(),
+        start: folder.clone(),
+        folder,
     }
+}
+
+fn connected(name: &str) -> Connected {
+    at(&share(name), folder(name))
+}
+
+fn opened(name: &str) -> Opened {
+    Opened::Share(connected(name))
 }
 
 fn login(password: &str, remember: bool) -> Login {
@@ -104,17 +114,18 @@ fn asked() -> LoginAsked {
         picks_name: true,
         can_remember: true,
         guest: true,
+        question: None,
     }
 }
 
-fn takes_the_right_password(share: &Share, ask: &AskLogin) -> Result<PathBuf, NetworkFailure> {
+fn takes_the_right_password(share: &Share, ask: &Ask) -> Result<PathBuf, NetworkFailure> {
     loop {
-        match ask(asked()) {
-            LoginAnswer::GiveUp => return Err(NetworkFailure::Cancelled),
-            LoginAnswer::Login(login) if login.password.0 == "right" => {
+        match ask(Asked::Login(asked())) {
+            Answer::GiveUp => return Err(NetworkFailure::Cancelled),
+            Answer::Login(login) if login.password.0 == "right" => {
                 return Ok(folder(&share.name));
             }
-            LoginAnswer::Guest | LoginAnswer::Login(_) => {}
+            Answer::Guest | Answer::Trust | Answer::Login(_) => {}
         }
     }
 }
@@ -143,7 +154,10 @@ fn asks_again(client: &Client) -> bool {
 }
 
 fn done(result: Result<PathBuf, NetworkFailure>) -> Event {
-    let result = result.map(Opened::Folder);
+    let result = result.map(|folder| {
+        let name = folder.file_name().unwrap().to_string_lossy();
+        Opened::Share(connected(&name))
+    });
     Event::Connected { id: FIRST, result }
 }
 
@@ -159,8 +173,8 @@ fn connect(store: &Store, client: &Client, name: &str) {
 
 #[test]
 fn a_share_that_lets_guests_in_asks_nothing() {
-    let (store, _) = store(Box::new(|share, ask| match ask(asked()) {
-        LoginAnswer::Guest => Ok(folder(&share.name)),
+    let (store, _) = store(Box::new(|share, ask| match ask(Asked::Login(asked())) {
+        Answer::Guest => Ok(folder(&share.name)),
         other => panic!("not tried as a guest: {other:?}"),
     }));
     let client = Client::new();
@@ -174,9 +188,9 @@ fn a_wrong_login_is_asked_again_and_a_right_one_opens_the_next_share_too() {
     let client = Client::new();
     connect(&store, &client, "media");
     assert!(!asks_again(&client));
-    store.login((ME, FIRST), &login("wrong", false));
+    store.answer((ME, FIRST), &Answer::Login(login("wrong", false)));
     assert!(asks_again(&client));
-    store.login((ME, FIRST), &login("right", false));
+    store.answer((ME, FIRST), &Answer::Login(login("right", false)));
     assert_eq!(client.next(), done(Ok(folder("media"))));
 
     connect(&store, &client, "photos");
@@ -191,7 +205,7 @@ fn a_login_is_forgotten_once_its_server_has_no_connected_share() {
     client.list();
     connect(&store, &client, "media");
     asks_again(&client);
-    store.login((ME, FIRST), &login("right", false));
+    store.answer((ME, FIRST), &Answer::Login(login("right", false)));
     client.next();
     scripted.report(vec![connected("media")]);
     scripted.report(Vec::new());
@@ -211,9 +225,9 @@ fn only_a_remembered_login_that_worked_keeps_the_share() {
     client.list();
     connect(&store, &client, "media");
     asks_again(&client);
-    store.login((ME, FIRST), &login("wrong", true));
+    store.answer((ME, FIRST), &Answer::Login(login("wrong", true)));
     asks_again(&client);
-    store.login((ME, FIRST), &login("right", true));
+    store.answer((ME, FIRST), &Answer::Login(login("right", true)));
     assert_eq!(client.list().kept, [share("media")]);
     assert_eq!(client.next(), done(Ok(folder("media"))));
 }
@@ -301,10 +315,7 @@ fn a_check_says_whether_the_folder_can_be_read() {
     store.listen(ME, &client.events).unwrap();
     client.list();
     scripted.report(vec![
-        Connected {
-            share: share("media"),
-            folder: here.path().to_path_buf(),
-        },
+        at(&share("media"), here.path().to_path_buf()),
         connected("gone"),
     ]);
     client.list();
@@ -339,8 +350,8 @@ fn a_second_window_shares_the_connect_and_takes_over_its_question() {
         .unwrap();
     assert_eq!(asks(&second), SECOND, "whoever asked last is asked");
     store.cancel((ME, FIRST));
-    store.login((OTHER, SECOND), &login("right", false));
-    let result = Ok(Opened::Folder(folder("media")));
+    store.answer((OTHER, SECOND), &Answer::Login(login("right", false)));
+    let result = Ok(opened("media"));
     let id = SECOND;
     assert_eq!(second.next(), Event::Connected { id, result });
     assert!(first.heard.try_recv().is_err());
@@ -371,8 +382,8 @@ fn asking_again_after_giving_up_starts_over() {
         .unwrap();
     go.send(()).unwrap();
     assert_eq!(asks(&client), SECOND);
-    store.login((ME, SECOND), &login("right", false));
-    let result = Ok(Opened::Folder(folder("media")));
+    store.answer((ME, SECOND), &Answer::Login(login("right", false)));
+    let result = Ok(opened("media"));
     assert_eq!(client.next(), Event::Connected { id: SECOND, result });
 }
 
@@ -408,7 +419,7 @@ fn the_window_before_is_asked_again_when_the_last_one_gives_up() {
     assert_eq!(asks(&second), SECOND);
     store.cancel((OTHER, SECOND));
     assert_eq!(asks(&first), FIRST);
-    store.login((ME, FIRST), &login("right", false));
+    store.answer((ME, FIRST), &Answer::Login(login("right", false)));
     assert_eq!(first.next(), done(Ok(folder("media"))));
 }
 
@@ -454,7 +465,7 @@ fn a_server_logs_in_once_then_lists_its_shares_and_opens_them() {
     let to = Target::Server(nas());
     store.connect((ME, FIRST), &client.events, &to).unwrap();
     assert!(!asks_again(&client));
-    store.login((ME, FIRST), &login("right", true));
+    store.answer((ME, FIRST), &Answer::Login(login("right", true)));
     let result = Ok(Opened::Shares);
     assert_eq!(
         client.next(),
@@ -478,18 +489,115 @@ fn a_login_for_a_list_outlives_another_server_s_shares() {
     let to = Target::Server(nas());
     store.connect((ME, FIRST), &client.events, &to).unwrap();
     asks_again(&client);
-    store.login((ME, FIRST), &login("right", false));
+    store.answer((ME, FIRST), &Answer::Login(login("right", false)));
     client.next();
     store.listen(ME, &client.events).unwrap();
     client.list();
-    let other = Connected {
-        share: Share::new("pi", None, "x", None),
-        folder: folder("x"),
-    };
+    let other = at(&Share::new("pi", None, "x", None), folder("x"));
     scripted.report(vec![other]);
     scripted.report(Vec::new());
     client.list();
     client.list();
     connect(&store, &client, "photos");
     assert_eq!(client.next(), done(Ok(folder("photos"))));
+}
+
+#[test]
+fn a_new_key_is_shown_and_trusted_or_given_up() {
+    let (store, _) = store(Box::new(|_, ask| {
+        let fingerprint = "SHA256:abc".to_owned();
+        match ask(Asked::Key { fingerprint }) {
+            Answer::Trust => Ok(folder("pi")),
+            _ => Err(NetworkFailure::Cancelled),
+        }
+    }));
+    let pi = Server::new(Scheme::Sftp, "pi", None, None).share("");
+    let client = Client::new();
+    for trusted in [false, true] {
+        let to = Target::Share(pi.clone());
+        store.connect((ME, FIRST), &client.events, &to).unwrap();
+        let fingerprint = "SHA256:abc".to_owned();
+        let id = FIRST;
+        assert_eq!(client.next(), Event::KeyUnknown { id, fingerprint });
+        if trusted {
+            store.answer((ME, FIRST), &Answer::Trust);
+            let result = Ok(Opened::Share(at(&pi, folder("pi"))));
+            assert_eq!(client.next(), Event::Connected { id, result });
+        } else {
+            store.cancel((ME, FIRST));
+        }
+    }
+}
+
+#[test]
+fn only_an_sftp_server_that_ends_by_itself_is_lost() {
+    let (store, scripted) = store(Box::new(takes_the_right_password));
+    let client = Client::new();
+    store.listen(ME, &client.events).unwrap();
+    client.list();
+    let pi = Server::new(Scheme::Sftp, "pi", None, None).share("");
+    let none: [Share; 0] = [];
+    let both = || vec![at(&pi, folder("pi")), connected("media")];
+    scripted.report(both());
+    assert_eq!(client.list().lost, none);
+    scripted.report(Vec::new());
+    assert_eq!(client.list().lost, std::slice::from_ref(&pi));
+    scripted.report(both());
+    assert_eq!(client.list().lost, none);
+
+    let disconnect = || {
+        store.disconnect(&client.events, pi.clone()).unwrap();
+        assert!(matches!(client.next(), Event::Disconnected { .. }));
+    };
+    disconnect();
+    scripted.report(vec![connected("media")]);
+    assert_eq!(client.list().lost, none);
+    disconnect();
+    scripted.report(both());
+    assert_eq!(client.list().lost, none);
+    scripted.report(Vec::new());
+    assert_eq!(client.list().lost, std::slice::from_ref(&pi));
+}
+
+#[test]
+fn remember_holds_when_a_code_follows_the_password() {
+    let (store, _) = store(Box::new(|_, ask| {
+        ask(Asked::Login(asked_plainly()));
+        let code = LoginAsked {
+            question: Some("Code".to_owned()),
+            can_remember: false,
+            ..asked_plainly()
+        };
+        ask(Asked::Login(code));
+        Ok(folder("pi"))
+    }));
+    let client = Client::new();
+    store.listen(ME, &client.events).unwrap();
+    client.list();
+    let pi = Server::new(Scheme::Sftp, "pi", None, None).share("");
+    let to = Target::Share(pi.clone());
+    store.connect((ME, FIRST), &client.events, &to).unwrap();
+    asks(&client);
+    store.answer((ME, FIRST), &Answer::Login(login("pw", true)));
+    asks(&client);
+    store.answer((ME, FIRST), &Answer::Login(login("123456", false)));
+    assert_eq!(client.list().kept, [pi]);
+}
+
+fn asked_plainly() -> LoginAsked {
+    LoginAsked {
+        guest: false,
+        ..asked()
+    }
+}
+
+#[test]
+fn trust_never_answers_a_login() {
+    let (store, _) = store(Box::new(takes_the_right_password));
+    let client = Client::new();
+    connect(&store, &client, "media");
+    asks(&client);
+    store.answer((ME, FIRST), &Answer::Trust);
+    store.answer((ME, FIRST), &Answer::Login(login("right", false)));
+    assert_eq!(client.next(), done(Ok(folder("media"))));
 }

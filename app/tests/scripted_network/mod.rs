@@ -4,13 +4,14 @@ use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
 use nova_files_api::{Failure, JobId, JobTag, Outcome, Password, Tally};
 use nova_files_network_api::{
     Command as NetworkCommand, ConnectId, Connected, Event as NetworkEvent, Login, LoginAsked,
-    NetworkFailure, NetworkList, Opened, Server, Share, Target,
+    NetworkFailure, NetworkList, Opened, Scheme, Server, Share, Target,
 };
 use nova_files_network_ui::{NetworkPart, place};
 use nova_files_transfer_api::copy;
 
 use super::*;
 
+mod sftp;
 mod shares;
 
 const MEDIA: &str = "/net/media";
@@ -30,13 +31,23 @@ fn network(connected: &[&str], kept: &[&str]) -> NetworkEvent {
     NetworkEvent::Network(Arc::new(NetworkList {
         connected: connected
             .iter()
-            .map(|name| Connected {
-                share: share(name),
-                folder: Path::new("/net").join(name),
-            })
+            .map(|name| mounted(share(name), Path::new("/net").join(name), ""))
             .collect(),
         kept: kept.iter().map(share).collect(),
+        lost: Vec::new(),
     }))
+}
+
+fn mounted(share: Share, folder: PathBuf, start: &str) -> Connected {
+    Connected {
+        share,
+        start: folder.join(start),
+        folder,
+    }
+}
+
+fn opened(folder: &str) -> Opened {
+    Opened::Share(mounted(media(), folder.into(), ""))
 }
 
 struct Net<'a> {
@@ -172,9 +183,15 @@ impl<'a> Net<'a> {
                 picks_name: true,
                 can_remember: true,
                 guest: false,
+                question: None,
             },
             again,
         });
+    }
+
+    fn connected(&self, id: ConnectId, opened: Opened) {
+        let result = Ok(opened);
+        self.tell(NetworkEvent::Connected { id, result });
     }
 
     fn drawn(&mut self, selector: &'static str) -> bool {
@@ -219,7 +236,7 @@ fn a_typed_address_asks_for_the_login_then_opens_the_folder_inside(cx: &mut Test
     net.core.send(network(&["media"], &["media"]));
     net.tell(NetworkEvent::Connected {
         id,
-        result: Ok(Opened::Folder(PathBuf::from(MEDIA))),
+        result: Ok(opened(MEDIA)),
     });
     net.arrive(FILMS);
     assert_eq!((net.typed(), net.says()), (None, None));
@@ -308,7 +325,7 @@ fn an_answer_to_a_connect_given_up_is_ignored(cx: &mut TestAppContext) {
     assert_eq!(net.sent(), [NetworkCommand::Cancel(id)]);
     net.tell(NetworkEvent::Connected {
         id,
-        result: Ok(Opened::Folder(PathBuf::from(MEDIA))),
+        result: Ok(opened(MEDIA)),
     });
     assert!(net.core.next_listing().is_none());
 }
@@ -323,7 +340,7 @@ fn a_kept_folder_shows_unconnected_and_one_click_opens_it(cx: &mut TestAppContex
     net.core.send(network(&["media"], &["media", "photos"]));
     net.tell(NetworkEvent::Connected {
         id,
-        result: Ok(Opened::Folder(PathBuf::from(MEDIA))),
+        result: Ok(opened(MEDIA)),
     });
     net.arrive(MEDIA);
     assert!(net.drawn("network-0-button") && !net.drawn("network-1-button"));

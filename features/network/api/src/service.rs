@@ -12,11 +12,15 @@ use nova_files_api::Password;
 
 use crate::address::{Server, Share};
 
-/// A share that is connected, and the folder its files are in.
+/// A share that is connected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connected {
     pub share: Share,
+    /// The folder its files are in.
     pub folder: PathBuf,
+    /// Where to start inside `folder`: the user's own folder on an SFTP
+    /// server, otherwise `folder` itself.
+    pub start: PathBuf,
 }
 
 /// Who to connect as.
@@ -41,13 +45,29 @@ pub struct LoginAsked {
     pub can_remember: bool,
     /// Whether connecting without a login may work.
     pub guest: bool,
+    /// The system's own words when it asks for one thing only, such as a
+    /// key's passphrase or a sign-in code. That answer goes in the
+    /// password, and the name doesn't matter.
+    pub question: Option<String>,
 }
 
-/// The answer to [`LoginAsked`].
+/// What has to be known before a server connects.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LoginAnswer {
+pub enum Asked {
+    Login(LoginAsked),
+    /// Whether the key with this fingerprint is the server's.
+    Key {
+        fingerprint: String,
+    },
+}
+
+/// The answer to [`Asked`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
     Guest,
     Login(Login),
+    /// The key is the server's.
+    Trust,
     /// Give up connecting.
     GiveUp,
 }
@@ -61,6 +81,10 @@ pub enum NetworkFailure {
     Unreachable,
     /// The server answers, and has no share by that name.
     NoShare,
+    /// The server takes none of the logins there are.
+    Refused,
+    /// The server's key isn't the one it had before.
+    KeyChanged,
     /// The system has nothing that connects network folders (`GVfs`).
     NoService,
     /// A copy to or from the share still runs, of this many items.
@@ -69,9 +93,9 @@ pub enum NetworkFailure {
     Failed(String),
 }
 
-/// Asks for the login. It may be called again when the last answer didn't
-/// work, and waits as long as a person takes to type.
-pub type AskLogin = Arc<dyn Fn(LoginAsked) -> LoginAnswer + Send + Sync>;
+/// Asks what has to be known. It may be called again when the last answer
+/// didn't work, and waits as long as a person takes to type.
+pub type Ask = Arc<dyn Fn(Asked) -> Answer + Send + Sync>;
 
 /// Connects shares and watches which ones are connected.
 pub trait NetworkService: Send + Sync + 'static {
@@ -80,12 +104,12 @@ pub trait NetworkService: Send + Sync + 'static {
     /// it, from a thread of the service's own. Called at most once.
     fn follow(&self, seen: Box<dyn Fn(Vec<Connected>) + Send + Sync>);
 
-    /// Connects `share` and waits until it is done; the answer is the
-    /// folder its files are in. Called on a thread of the core's own.
+    /// Connects `share` and waits until it is done. Called on a thread of
+    /// the core's own.
     ///
     /// # Errors
     /// Why it didn't connect.
-    fn connect(&self, share: &Share, ask: AskLogin) -> Result<PathBuf, NetworkFailure>;
+    fn connect(&self, share: &Share, ask: Ask) -> Result<Connected, NetworkFailure>;
 
     /// The names of what `server` shares, in the order it gives them,
     /// logging in first when it has to. Called on a thread of the core's
@@ -93,7 +117,7 @@ pub trait NetworkService: Send + Sync + 'static {
     ///
     /// # Errors
     /// Why there is no list.
-    fn shares(&self, server: &Server, ask: AskLogin) -> Result<Vec<String>, NetworkFailure>;
+    fn shares(&self, server: &Server, ask: Ask) -> Result<Vec<String>, NetworkFailure>;
 
     /// Disconnects `share`, whoever uses it. Called on a thread of the
     /// core's own. A share that isn't connected counts as done.

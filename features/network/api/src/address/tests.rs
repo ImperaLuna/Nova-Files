@@ -49,6 +49,8 @@ fn text_that_is_no_address_says_why() {
         "smb:///media",
         "smb://nas:port/media",
         "smb://my nas/media",
+        "sftp://-oProxyCommand=x/",
+        "sftp://me@-pi",
         "smb://nas/media/../../etc",
         "smb://nas/media/%2e%2e/etc",
         "smb://nas/media/a%2Fb",
@@ -73,7 +75,7 @@ fn a_share_s_address_reads_back_as_it() {
     for share in [
         Share::new("nas", None, "media", None),
         Share::new("192.168.1.20", Some(4455), "my share", Some("WORK;me")),
-        Share::new("fe80::1", Some(445), "100%", Some("a@b:c/d")),
+        Share::new("fe80::1", Some(4450), "100%", Some("a@b:c/d")),
         Share::new("nas", None, "a\nb", None),
     ] {
         let address = share.address();
@@ -91,11 +93,7 @@ fn a_password_in_an_address_is_left_out() {
 
 #[test]
 fn an_address_without_a_share_names_the_server() {
-    let server = |port, user: Option<&str>| Server {
-        name: "nas".to_owned(),
-        port,
-        user: user.map(str::to_owned),
-    };
+    let server = |port, user| Server::new(Scheme::Smb, "nas", port, user);
     for (text, named) in [
         ("smb://NAS/", server(None, None)),
         ("smb://nas:4455", server(Some(4455), None)),
@@ -106,4 +104,28 @@ fn an_address_without_a_share_names_the_server() {
         assert_eq!(read(&named.address()), Ok(address), "{text}");
         assert_eq!(named.share("Media").on(), named);
     }
+}
+
+#[test]
+fn an_sftp_address_names_all_of_a_server_s_files_and_a_folder_in_them() {
+    let pi = |port, user| Server::new(Scheme::Sftp, "MyPi", port, user).share("");
+    for (text, named, inside) in [
+        ("sftp://MyPi", pi(None, None), ""),
+        ("SFTP://MyPi:22/", pi(None, None), ""),
+        ("sftp://me@MyPi:2222", pi(Some(2222), Some("me")), ""),
+        ("sftp://me:pw@MyPi/srv/a b", pi(None, Some("me")), "srv/a b"),
+    ] {
+        let address = read(text).unwrap();
+        assert_eq!(address.to, Target::Share(named.clone()), "{text}");
+        assert_eq!(address.inside, Path::new(inside), "{text}");
+        assert_eq!(share(&named.address()), named, "{text}");
+        assert_eq!(named.label(), "MyPi");
+    }
+}
+
+#[test]
+fn an_sftp_server_is_another_folder_for_each_user_and_never_an_smb_one() {
+    let (mine, any) = (share("sftp://me@pi"), share("sftp://pi"));
+    assert!(mine.same_server(&any) && !mine.same_folder(&any));
+    assert!(!any.on().same_server(&share("smb://pi/x").on()));
 }

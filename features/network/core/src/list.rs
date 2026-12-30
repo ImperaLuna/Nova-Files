@@ -7,7 +7,7 @@ use nova_files_api::{
 };
 use nova_files_entries_core::Client;
 use nova_files_entries_core::list::sort_key;
-use nova_files_network_api::{AskLogin, LoginAnswer, NetworkFailure, Server};
+use nova_files_network_api::{Answer, Ask, Asked, NetworkFailure, Server};
 
 use crate::attempt::{Next, Tried};
 use crate::store::{Store, lock};
@@ -38,12 +38,15 @@ impl Store {
             .name(THREAD.to_owned())
             .spawn(move || {
                 let tried = Mutex::new(Tried::default());
-                let ask: AskLogin = Arc::new(move |asked| {
+                let ask: Ask = Arc::new(move |asked| {
+                    let Asked::Login(asked) = asked else {
+                        return Answer::GiveUp;
+                    };
                     let mut tried = tried.lock().unwrap_or_else(PoisonError::into_inner);
                     match tried.next(&asked, known.as_ref()) {
-                        Next::Guest => LoginAnswer::Guest,
-                        Next::Known(login) => LoginAnswer::Login(login),
-                        Next::Ask { .. } => LoginAnswer::GiveUp,
+                        Next::Guest => Answer::Guest,
+                        Next::Known(login) => Answer::Login(login),
+                        Next::Ask { .. } => Answer::GiveUp,
                     }
                 });
                 let shares = service
