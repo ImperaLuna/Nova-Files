@@ -462,7 +462,11 @@ impl NetworkPart {
                     _ => SidebarRow::acting(id, icon, name, self.open_item(&shown, From::Row))
                         .on_new_tab(self.open_item(&shown, From::RowInNewTab)),
                 };
-                (row, gone)
+                let unreached = shown.connected.is_none();
+                (
+                    row,
+                    gone || unreached && self.if_all_gone(&share.on()).is_some(),
+                )
             }
             None if picker => {
                 let open = turns(row.toggle != Toggle::Open);

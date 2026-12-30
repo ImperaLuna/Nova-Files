@@ -1,3 +1,4 @@
+use super::trees::folder;
 use super::*;
 
 const ROOT: &str = "/net/pi";
@@ -149,4 +150,41 @@ fn a_login_asked_after_the_key_takes_its_place(cx: &mut TestAppContext) {
     net.ask_login(id, false);
     assert_eq!(net.says().as_deref(), Some("pi: needs a login"));
     assert!(net.drawn("login-password") && !net.drawn("island-trust"));
+}
+
+#[gpui::test]
+fn its_tree_starts_at_the_root_and_opens_down_to_home(cx: &mut TestAppContext) {
+    let mut net = Net::open(cx, listed());
+    net.click("network-0");
+    net.arrive(HOME);
+    net.branch_listed(0, &folder(ROOT), &["etc", "home"]);
+    net.branch_listed(0, &folder("/net/pi/home"), &["me", "you"]);
+    assert_eq!(net.marked_in_tree(), ["me"]);
+    net.click("network-tree-0");
+    net.arrive(ROOT);
+    assert_eq!(net.marked_in_tree(), ["pi"]);
+
+    net.right_click("network-tree-0");
+    let labels = ["Open", "Open in new tab", "Always show", "Disconnect"];
+    assert_eq!(net.menu_labels(), labels);
+}
+
+#[gpui::test]
+fn a_kept_servers_arrow_connects_it_and_stays_on_the_page(cx: &mut TestAppContext) {
+    let kept = |connected| {
+        NetworkEvent::Network(Arc::new(NetworkList {
+            connected,
+            kept: vec![Target::Share(pi())],
+            lost: Vec::new(),
+        }))
+    };
+    let mut net = Net::open(cx, kept(vec![]));
+    net.click("network-tree-0-expander");
+    let (id, share) = net.connect_sent();
+    assert_eq!(share, pi());
+    net.tell(kept(vec![at_home()]));
+    net.connected(id, Opened::Share(at_home()));
+    net.branch_listed(0, &folder(ROOT), &["etc", "home"]);
+    assert!(net.drawn("network-tree-2"));
+    assert_eq!(net.folder(), Path::new(SHOWN));
 }

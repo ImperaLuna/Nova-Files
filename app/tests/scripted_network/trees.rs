@@ -10,7 +10,7 @@ const PHOTOS: &str = "/net/photos";
 const ELSEWHERE: &str = "/net/elsewhere";
 
 #[derive(Debug, PartialEq, Eq)]
-enum Asked {
+pub enum Asked {
     Shares,
     Folder(PathBuf),
 }
@@ -20,7 +20,7 @@ fn shown_rows(view: &MainWindow, cx: &App) -> Vec<SidebarRow> {
     tree_rows(part.read(cx), &view.scene(cx), cx)
 }
 
-fn folder(path: &str) -> Asked {
+pub fn folder(path: &str) -> Asked {
     Asked::Folder(path.into())
 }
 
@@ -42,7 +42,7 @@ impl Net<'_> {
         Some((id, Asked::Folder(path)))
     }
 
-    fn branch_listed(&mut self, line: usize, wanted: &Asked, names: &[&str]) {
+    pub fn branch_listed(&mut self, line: usize, wanted: &Asked, names: &[&str]) {
         let (id, asked) = self.branch_asked(line).unwrap();
         assert_eq!(asked, *wanted);
         let path = match asked {
@@ -68,6 +68,14 @@ impl Net<'_> {
         let events = &self.core.others[line].events;
         events.deliver(event).unwrap();
         self.cx.run_until_parked();
+    }
+
+    pub fn marked_in_tree(&self) -> Vec<String> {
+        self.view.read_with(self.cx, |view, cx| {
+            let rows = shown_rows(view, cx);
+            let marked = rows.iter().filter(|row| row.here);
+            marked.map(|row| row.name.to_string()).collect()
+        })
     }
 
     fn stays(&self) -> bool {
@@ -171,11 +179,9 @@ fn moving_to_a_folder_opens_the_tree_down_to_it(cx: &mut TestAppContext) {
     net.branch_listed(0, &Asked::Shares, &["Media", "Photos"]);
     net.branch_listed(0, &folder(MEDIA), &["Films", "Music"]);
     assert!(net.drawn("network-tree-4"));
+    assert_eq!(net.marked_in_tree(), ["Films"]);
     net.view.read_with(net.cx, |view, cx| {
         let rows = shown_rows(view, cx);
-        let here: Vec<_> = rows.iter().filter(|row| row.here).collect();
-        assert_eq!(here.len(), 1);
-        assert_eq!(here[0].name, "Films");
         assert_eq!(rows[1].name, "Media", "spelled as the server does");
     });
 }
@@ -224,7 +230,7 @@ fn a_folder_that_never_answers_closes_once_its_server_is_gone(cx: &mut TestAppCo
     net.view.read_with(net.cx, |view, cx| {
         let rows = shown_rows(view, cx);
         let dimmed: Vec<_> = rows.iter().map(|row| row.dimmed).collect();
-        assert_eq!(dimmed, [true, true, false]);
+        assert_eq!(dimmed, [true; 3]);
     });
     net.click("network-tree-1-expander");
     assert_eq!(net.says().as_deref(), Some("nas: stopped answering"));
