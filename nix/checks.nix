@@ -73,6 +73,8 @@ in
         pkgs._7zz
         pkgs.git
       ];
+      # nextest runs this before the tests; the sources hold no scripts.
+      postPatch = "install -D ${../tools/test-desktop.sh} tools/test-desktop.sh";
     }
   );
 
