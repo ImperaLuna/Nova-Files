@@ -155,7 +155,8 @@ fn a_gone_server_reconnects_to_its_list_or_disconnects_whole(cx: &mut TestAppCon
     assert_eq!(net.sent(), []);
     assert_eq!(net.says().as_deref(), Some("nas: stopped answering"));
     net.click("island-reconnect");
-    assert_eq!(net.sent(), [NetworkCommand::Check(media())]);
+    let both = [media(), photos.clone()].map(NetworkCommand::Check);
+    assert_eq!(net.sent(), both);
     net.tell(checked("media", true));
     let sent = net.sent();
     assert!(sent.contains(&NetworkCommand::Check(photos)));
@@ -198,4 +199,57 @@ fn disconnecting_the_server_takes_its_own_login_away(cx: &mut TestAppContext) {
     let sent = net.sent();
     assert_eq!(sent, [NetworkCommand::Cancel(id), disconnect_server(false)]);
     assert_eq!(net.says(), None);
+}
+
+#[gpui::test]
+fn any_folder_that_answers_brings_the_server_back(cx: &mut TestAppContext) {
+    let mut net = Net::open(cx, with_server(&["media", "photos"], &[]));
+    net.tell(checked("media", false));
+    net.tell(checked("photos", false));
+    net.click("network-0");
+    net.click("island-reconnect");
+    net.sent();
+    net.tell(checked("media", false));
+    assert_eq!(net.says().as_deref(), Some("nas: stopped answering"));
+    net.click("island-reconnect");
+    net.sent();
+    net.tell(checked("photos", true));
+    net.list_arrives();
+    assert_eq!(net.says(), None);
+}
+
+#[gpui::test]
+fn the_list_takes_away_what_was_said_about_a_folder_on_it(cx: &mut TestAppContext) {
+    let mut net = Net::open(cx, with_server(&["media", "photos"], &[]));
+    net.view
+        .update(net.cx, |view, _| view.open(Path::new("/net/photos")));
+    net.arrive("/net/photos");
+    net.tell(checked("photos", false));
+    net.tell(checked("media", false));
+    net.click("network-0");
+    net.click("island-reconnect");
+    net.sent();
+    net.tell(checked("media", true));
+    net.tell(checked("photos", false));
+    assert_eq!(net.says().as_deref(), Some("nas: stopped answering"));
+    net.list_arrives();
+    assert_eq!(net.says(), None);
+    net.tell(checked("photos", false));
+    assert_eq!(net.says(), None);
+}
+
+#[gpui::test]
+fn disconnecting_the_server_drops_the_folders_still_to_open(cx: &mut TestAppContext) {
+    let mut net = Net::open(cx, with_server(&["other"], &[]));
+    net.click("network-0");
+    net.list_arrives();
+    net.cx.simulate_keystrokes("ctrl-a enter");
+    net.cx.run_until_parked();
+    let (id, _) = net.connect_sent();
+    net.click("network-0-button");
+    let sent = net.sent();
+    assert_eq!(sent, [NetworkCommand::Cancel(id), disconnect_server(false)]);
+    net.tell(with_server(&[], &[]));
+    net.arrive(SHOWN);
+    assert_eq!(net.sent(), []);
 }

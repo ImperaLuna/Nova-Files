@@ -255,8 +255,10 @@ impl NetworkPart {
         if !asked_elsewhere {
             self.show(None, cx);
         }
-        if server.is_some() {
-            self.leaving = server.cloned();
+        if let Some(server) = server {
+            self.leaving = Some(server.clone());
+            self.several
+                .take_if(|several| several.iter().all(|share| share.on().same_server(server)));
         }
         self.send(Command::Disconnect { target, anyway });
     }
@@ -315,10 +317,11 @@ impl NetworkPart {
         if let Some(server) = &server {
             self.check_gone_on(server);
         }
-        let about = matches!(
-            (&self.showing, server),
-            (Some(Showing::Failed { name, .. }), Some(server)) if *name == server.name
-        );
+        let about = server.is_some_and(|server| match &self.showing {
+            Some(Showing::Failed { name, .. }) => *name == server.name,
+            Some(Showing::Gone { share, .. }) => share.on().same_server(&server),
+            _ => false,
+        });
         if about {
             self.show(None, cx);
         }

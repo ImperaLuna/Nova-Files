@@ -18,6 +18,10 @@ pub struct Waiting {
     _timer: Timer,
 }
 
+fn wants_a_list(wanted: Option<&Location>) -> bool {
+    wanted.is_some_and(|wanted| wanted.page::<SharesPage>().is_some())
+}
+
 impl NetworkPart {
     pub(crate) fn look_out(&mut self, cx: &mut Context<Self>) {
         let entries = self.host.entries.read(cx);
@@ -105,11 +109,19 @@ impl NetworkPart {
             let wanted = match &mut self.showing {
                 Some(Showing::Gone {
                     share: gone,
+                    row,
+                    checking,
                     wanted,
-                    ..
-                }) if gone.same_folder(share) => Some(wanted.take()),
+                }) if gone.same_folder(share)
+                    || (*checking && wants_a_list(wanted.as_ref()) && row.holds(share)) =>
+                {
+                    Some(wanted.take())
+                }
                 _ => None,
             };
+            if wanted.is_some() {
+                self.show(None, cx);
+            }
             self.answers(share, cx);
             match wanted {
                 Some(Some(place)) => self.go(place, cx),
@@ -203,12 +215,19 @@ impl NetworkPart {
 
     pub(crate) fn reconnect(&mut self, cx: &mut Context<Self>) {
         if let Some(Showing::Gone {
-            share, checking, ..
+            share,
+            checking,
+            wanted,
+            ..
         }) = &mut self.showing
         {
             *checking = true;
             let share = share.clone();
-            self.send(Command::Check(share));
+            if wants_a_list(wanted.as_ref()) {
+                self.check_gone_on(&share.on());
+            } else {
+                self.send(Command::Check(share));
+            }
             cx.notify();
         }
     }
