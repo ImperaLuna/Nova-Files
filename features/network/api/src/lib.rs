@@ -4,7 +4,9 @@
 //! A client connects with [`Command::Connect`]. The core may ask it for a
 //! login ([`Event::LoginNeeded`], answered with [`Command::Login`]) and
 //! ends with [`Event::Connected`]. From then on the share is a normal
-//! folder until something disconnects it.
+//! folder until something disconnects it. Connecting a server instead of a
+//! share logs in to it, and [`Command::ListShares`] then lists what it
+//! shares.
 
 #![forbid(unsafe_code)]
 
@@ -14,7 +16,9 @@ mod service;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub use address::{Address, NotAnAddress, Share};
+use nova_files_api::{ListingId, Order};
+
+pub use address::{Address, NotAnAddress, Server, Share, Target};
 pub use service::{
     AskLogin, Connected, Login, LoginAnswer, LoginAsked, NetworkFailure, NetworkOffer,
     NetworkService,
@@ -44,9 +48,20 @@ pub enum Command {
     /// Ask for the shares; the answer is [`Event::Network`], sent again
     /// each time one comes, goes, or is kept or not.
     Watch,
-    /// Connect `share`. The answer is [`Event::Connected`], after an
+    /// Connect `to`. The answer is [`Event::Connected`], after an
     /// [`Event::LoginNeeded`] for each login it takes.
-    Connect { id: ConnectId, share: Share },
+    Connect { id: ConnectId, to: Target },
+    /// List what `server` shares, as folders in a listing whose path is the
+    /// server's address. A share whose name ends in `$` counts as hidden.
+    /// It never asks for a login: a server that needs one answers with
+    /// [`FolderUnreadable`], and so does one that can't be reached.
+    ///
+    /// [`FolderUnreadable`]: nova_files_api::Event::FolderUnreadable
+    ListShares {
+        id: ListingId,
+        server: Server,
+        order: Order,
+    },
     /// The login [`Event::LoginNeeded`] `id` asked for.
     Login { id: ConnectId, login: Login },
     /// Give up on connect `id`.
@@ -62,6 +77,15 @@ pub enum Command {
     Check(Share),
 }
 
+/// What a [`Command::Connect`] opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opened {
+    /// The folder the share's files are in.
+    Folder(PathBuf),
+    /// The server lists its shares.
+    Shares,
+}
+
 /// Something the core tells a client about network folders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -75,10 +99,10 @@ pub enum Event {
         asked: LoginAsked,
         again: bool,
     },
-    /// Connect `id` is done, with the folder the share's files are in.
+    /// Connect `id` is done.
     Connected {
         id: ConnectId,
-        result: Result<PathBuf, NetworkFailure>,
+        result: Result<Opened, NetworkFailure>,
     },
     /// [`Command::Disconnect`] is done.
     Disconnected {

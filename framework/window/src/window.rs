@@ -340,9 +340,25 @@ impl MainWindow {
     }
 
     pub fn folder_rules(&self) -> FolderRules {
-        self.folder().map_or_else(FolderRules::default, |folder| {
-            self.host.rules.for_folder(folder)
-        })
+        self.listed_at()
+            .map_or_else(FolderRules::default, |folder| {
+                self.host.rules.for_folder(folder)
+            })
+    }
+
+    pub(crate) fn listed_at(&self) -> Option<&Path> {
+        let page = || {
+            Some(
+                self.listed_page
+                    .as_ref()
+                    .and(self.listing.as_ref())?
+                    .path
+                    .as_path(),
+            )
+        };
+        self.folder()
+            .or_else(page)
+            .filter(|path| !path.as_os_str().is_empty())
     }
 
     pub const fn status(&self) -> CoreStatus {

@@ -3,7 +3,7 @@ use std::path::Path;
 use nova_files_disk::private_file::{self, Read};
 use nova_files_disk::saver::Saver;
 use nova_files_network_api::address::{self, MAX_ADDRESS};
-use nova_files_network_api::{MAX_KEPT, Share};
+use nova_files_network_api::{MAX_KEPT, Share, Target};
 
 const FILE: &str = "nova-files/network-folders";
 const HEADER: &str = "nova-files network-folders 1\n";
@@ -76,7 +76,10 @@ fn parse(bytes: &[u8]) -> Option<Vec<Share>> {
         .split(END)
         .map(|line| {
             let read = address::read(line).ok()?;
-            read.inside.as_os_str().is_empty().then_some(read.share)
+            match read.to {
+                Target::Share(share) if read.inside.as_os_str().is_empty() => Some(share),
+                Target::Share(_) | Target::Server(_) => None,
+            }
         })
         .collect::<Option<_>>()?;
     (shares.len() <= MAX_KEPT).then_some(shares)

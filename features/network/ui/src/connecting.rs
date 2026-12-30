@@ -3,13 +3,15 @@ use std::path::PathBuf;
 
 use gpui::Context;
 use nova_files_network_api::{
-    Address, Command, ConnectId, LoginAsked, NetworkFailure, NotAnAddress, Share, address,
+    Address, Command, ConnectId, LoginAsked, NetworkFailure, NotAnAddress, Opened, Server, Share,
+    Target, address,
 };
 use nova_files_shell::{Location, Navigator};
 
 use crate::island::Said;
 use crate::login::Card;
-use crate::{NetworkPart, Showing};
+use crate::page::place;
+use crate::{NetworkPart, Offer, Showing};
 
 const ADDRESS: &str = "Address";
 
@@ -39,10 +41,6 @@ impl NetworkPart {
         match address::read(text) {
             Ok(address) => self.connect(address, From::AddressBar, cx),
             Err(NotAnAddress::OtherText) => return false,
-            Err(NotAnAddress::NoShare { server }) => {
-                self.failed(server, (Said::NoShareTyped, None), cx);
-                self.type_again(cx);
-            }
             Err(NotAnAddress::Unreadable) => {
                 self.failed(ADDRESS.to_owned(), (Said::Unreadable, None), cx);
                 self.type_again(cx);
@@ -52,14 +50,22 @@ impl NetworkPart {
     }
 
     pub(crate) fn open_share(&mut self, share: Share, from: From, cx: &mut Context<Self>) {
-        let address = Address {
-            share,
-            inside: PathBuf::new(),
-        };
-        self.connect(address, from, cx);
+        self.connect_to(Target::Share(share), from, cx);
+    }
+
+    pub(crate) fn open_server(&mut self, server: Server, cx: &mut Context<Self>) {
+        self.connect_to(Target::Server(server), From::Row, cx);
+    }
+
+    fn connect_to(&mut self, to: Target, from: From, cx: &mut Context<Self>) {
+        let inside = PathBuf::new();
+        self.connect(Address { to, inside }, from, cx);
     }
 
     pub(crate) fn connect(&mut self, address: Address, from: From, cx: &mut Context<Self>) {
+        if from != From::RowInNewTab {
+            self.several = None;
+        }
         if let Some(Showing::Connecting(before)) = &mut self.showing {
             if before.address == address {
                 before.from = from;
@@ -68,8 +74,8 @@ impl NetworkPart {
             self.show(None, cx);
         }
         let id = ConnectId(self.host.asks.next());
-        let share = address.share.clone();
-        self.send(Command::Connect { id, share });
+        let to = address.to.clone();
+        self.send(Command::Connect { id, to });
         let connecting = Connecting {
             id,
             address,
@@ -102,7 +108,7 @@ impl NetworkPart {
     pub(crate) fn connected(
         &mut self,
         id: ConnectId,
-        result: Result<PathBuf, NetworkFailure>,
+        result: Result<Opened, NetworkFailure>,
         cx: &mut Context<Self>,
     ) {
         let connecting = match self.showing.take() {
@@ -114,27 +120,40 @@ impl NetworkPart {
         };
         let from = connecting.from;
         match result {
-            Ok(folder) => {
-                let folder = folder.join(&connecting.address.inside);
+            Ok(opened) => {
+                let (at, place) = match opened {
+                    Opened::Folder(folder) => {
+                        let folder = folder.join(&connecting.address.inside);
+                        (folder.clone(), Location::Folder(folder))
+                    }
+                    Opened::Shares => {
+                        let server = connecting.address.to.server();
+                        (server.address().into(), place(server))
+                    }
+                };
                 if from == From::RowInNewTab {
-                    let place = Location::Folder(folder);
                     self.host
                         .nav
                         .update(cx, |nav, cx| nav.open_in_new_tab(place, cx));
                 } else {
-                    self.arriving = (from == From::AddressBar).then(|| folder.clone());
-                    self.go(folder, cx);
+                    self.arriving = Some((at, from));
+                    self.host.nav.update(cx, |nav, cx| nav.go(place, cx));
                 }
             }
             Err(failure) => {
                 if let NetworkFailure::Failed(words) = &failure {
-                    writeln!(io::stderr(), "nova-files: the share stays closed: {words}").ok();
+                    writeln!(
+                        io::stderr(),
+                        "nova-files: the address stays closed: {words}"
+                    )
+                    .ok();
                 }
-                let share = connecting.address.share.clone();
-                let (said, retries) = Said::of(&failure, share.name);
-                if let Some(said) = said {
-                    let retry = retries.then_some(connecting);
-                    self.failed(share.server, (said, retry), cx);
+                if from == From::RowInNewTab && self.open_next(cx) {
+                    return;
+                }
+                let server = connecting.address.to.server();
+                if let Some((said, offers)) = Said::of(&failure, connecting) {
+                    self.failed(server.name, (said, offers), cx);
                 }
                 if from == From::AddressBar {
                     self.type_again(cx);
@@ -143,23 +162,26 @@ impl NetworkPart {
         }
     }
 
-    fn failed(
+    pub(crate) fn failed(
         &mut self,
         name: String,
-        (said, retry): (Said, Option<Connecting>),
+        (said, offers): (Said, Option<Offer>),
         cx: &mut Context<Self>,
     ) {
         let name = name.into();
-        self.show(Some(Showing::Failed { name, said, retry }), cx);
+        self.show(Some(Showing::Failed { name, said, offers }), cx);
     }
 
-    pub(crate) fn retry(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn take_offer(&mut self, cx: &mut Context<Self>) {
         if let Some(Showing::Failed {
-            retry: Some(before),
+            offers: Some(offer),
             ..
         }) = self.showing.take()
         {
-            self.connect(before.address, before.from, cx);
+            match offer {
+                Offer::Retry(before) => self.connect(before.address, before.from, cx),
+                Offer::Shares(server) => self.open_server(server, cx),
+            }
         }
     }
 
@@ -168,6 +190,7 @@ impl NetworkPart {
             Some(Showing::Connecting(connecting)) => Some(connecting.from),
             _ => None,
         };
+        self.several = None;
         self.show(None, cx);
         from
     }

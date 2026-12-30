@@ -2,22 +2,22 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use nova_files_api::{ClientId, EventSink};
-use nova_files_network_api::{ConnectId, Login, LoginAsked, Share};
+use nova_files_network_api::{ConnectId, Login, LoginAsked, Target};
 
 pub type Asking = (ClientId, ConnectId);
 pub type Events = Arc<dyn EventSink>;
 
 pub struct Attempt {
-    pub share: Share,
+    pub to: Target,
     askers: Vec<(Asking, Events)>,
     question: Option<(Asking, Sender<Login>)>,
     given_up: bool,
 }
 
 impl Attempt {
-    pub fn new(share: Share, asking: Asking, events: Events) -> Self {
+    pub fn new(to: Target, asking: Asking, events: Events) -> Self {
         Self {
-            share,
+            to,
             askers: vec![(asking, events)],
             question: None,
             given_up: false,

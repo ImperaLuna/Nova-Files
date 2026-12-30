@@ -1,8 +1,8 @@
 # nova-files-network-core
 #
 # The core's half of network folders: follows the service that connects
-# them, answers its login questions from the client that asked, and keeps
-# the shares to always show.
+# them, answers its login questions from the client that asked, lists what a
+# server shares, and keeps the shares to always show.
 #
 # Allowed outside crates:
 # - log
@@ -10,6 +10,7 @@
 # Allowed workspace crates:
 # - nova-files-api
 # - nova-files-disk
+# - nova-files-entries-core
 # - nova-files-network-api
 # - nova-files-transfer-api
 
@@ -28,6 +29,7 @@ workspace = true
 log = { version = "0.4.35", features = ["std"] }
 nova-files-api.workspace = true
 nova-files-disk.workspace = true
+nova-files-entries-core.workspace = true
 nova-files-network-api.workspace = true
 nova-files-transfer-api.workspace = true
 

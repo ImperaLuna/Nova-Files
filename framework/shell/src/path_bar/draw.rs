@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
@@ -26,6 +26,7 @@ pub struct BarInput {
     pub on_screen: Option<Location>,
     pub asks: u64,
     pub crumbs: Vec<Crumb>,
+    pub types_from: Option<PathBuf>,
     pub arrow_here: bool,
     pub searching: bool,
     pub chips: Vec<AnyElement>,
@@ -83,14 +84,12 @@ pub fn draw(bar: &Entity<PathBar>, input: BarInput, drops: Drops<'_>, cx: &App) 
         on_screen,
         asks,
         crumbs,
+        types_from,
         arrow_here,
         searching,
         chips,
     } = input;
-    let here = Here {
-        on_screen: on_screen.clone(),
-        asks,
-    };
+    let here = Here { on_screen, asks };
     let crumbs: Rc<[Crumb]> = crumbs.into();
     let hidden = Rc::new(RefCell::new(0..0));
     let boxes = (0..crumbs.len())
@@ -134,8 +133,7 @@ pub fn draw(bar: &Entity<PathBar>, input: BarInput, drops: Drops<'_>, cx: &App) 
         .items_center()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .children(chips);
-    let folder = on_screen.as_ref().and_then(Location::folder);
-    types_on_click(shell, bar, folder.map(Path::to_path_buf))
+    types_on_click(shell, bar, types_from)
         .child(row)
         .child(chips)
 }
@@ -249,9 +247,9 @@ fn fill() -> AnyElement {
         .into_any_element()
 }
 
-fn types_on_click(shell: Div, bar: &Entity<PathBar>, on_screen: Option<PathBuf>) -> Stateful<Div> {
+fn types_on_click(shell: Div, bar: &Entity<PathBar>, from: Option<PathBuf>) -> Stateful<Div> {
     let shell = shell.id("path-shell");
-    match on_screen {
+    match from {
         Some(folder) => {
             let typing = bar.clone();
             shell

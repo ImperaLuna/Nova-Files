@@ -4073,6 +4073,7 @@ dependencies = [
  "log",
  "nova-files-api",
  "nova-files-disk",
+ "nova-files-entries-core",
  "nova-files-network-api",
  "nova-files-test-folder",
  "nova-files-transfer-api",

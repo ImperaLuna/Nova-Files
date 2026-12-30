@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use nova_files_api::Password;
 
-use crate::address::Share;
+use crate::address::{Server, Share};
 
 /// A share that is connected, and the folder its files are in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +86,14 @@ pub trait NetworkService: Send + Sync + 'static {
     /// # Errors
     /// Why it didn't connect.
     fn connect(&self, share: &Share, ask: AskLogin) -> Result<PathBuf, NetworkFailure>;
+
+    /// The names of what `server` shares, in the order it gives them,
+    /// logging in first when it has to. Called on a thread of the core's
+    /// own.
+    ///
+    /// # Errors
+    /// Why there is no list.
+    fn shares(&self, server: &Server, ask: AskLogin) -> Result<Vec<String>, NetworkFailure>;
 
     /// Disconnects `share`, whoever uses it. Called on a thread of the
     /// core's own. A share that isn't connected counts as done.

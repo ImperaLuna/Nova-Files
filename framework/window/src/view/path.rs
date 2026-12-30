@@ -15,6 +15,7 @@ impl MainWindow {
             on_screen: self.place_in_bar(),
             asks: self.asks_sent,
             crumbs: self.crumbs(cx),
+            types_from: self.listed_at().map(Path::to_path_buf),
             arrow_here: self.has_folders() && self.named_here().is_none(),
             searching: self.searching(),
             chips: self.path_chips(colors, cx),
@@ -28,7 +29,7 @@ impl MainWindow {
     }
 
     pub(super) fn type_path(&self, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        let Some(folder) = self.folder().map(Path::to_path_buf) else {
+        let Some(folder) = self.listed_at().map(Path::to_path_buf) else {
             return;
         };
         self.path_bar

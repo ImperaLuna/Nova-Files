@@ -81,7 +81,7 @@ impl MainWindow {
             }))
             .when(main, |root| root.track_focus(&self.focus))
             .on_action(cx.listener(|this, _: &GoUp, _, cx| {
-                this.go_up();
+                this.go_up(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &TypePath, window, cx| this.type_path(window, cx)))

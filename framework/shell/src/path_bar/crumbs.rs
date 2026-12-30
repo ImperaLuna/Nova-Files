@@ -64,8 +64,8 @@ pub fn crumbs(folder: &Path, home: &Path, known: &KnownFolders) -> Vec<Crumb> {
 }
 
 pub fn rooted(folder: &Path, root: FolderRoot, known: &KnownFolders) -> Vec<Crumb> {
-    let within = root.within.map(|label| Crumb {
-        opens: None,
+    let within = root.within.map(|(label, opens)| Crumb {
+        opens,
         label,
         icon: root.icon,
         shows_icon: false,
@@ -298,7 +298,7 @@ mod tests {
             at: PathBuf::from("/run/net/media"),
             label: "media".into(),
             icon: Icon::Network,
-            within: Some("nas".into()),
+            within: Some(("nas".into(), Some(Location::start()))),
             address: "smb://nas/media".to_owned(),
         };
         let folder = Path::new("/run/net/media/Films");
@@ -309,7 +309,7 @@ mod tests {
         );
         let found = rooted(folder, root, &KnownFolders::default());
         assert_eq!(labels(&found), ["nas", "media", "Films"]);
-        assert_eq!(found[0].folder(), None);
+        assert_eq!(found[0].opens, Some(Location::start()));
         assert_eq!(found[1].folder(), Some(Path::new("/run/net/media")));
         assert_eq!(found[2].folder(), Some(folder));
         let shown: Vec<bool> = found.iter().map(|crumb| crumb.shows_icon).collect();

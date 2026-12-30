@@ -2,12 +2,14 @@ mod mount;
 mod question;
 mod reach;
 mod settle;
+mod shares;
+mod spec;
 
 use std::path::PathBuf;
 use std::thread;
 
 use futures::{FutureExt as _, Stream, StreamExt as _, stream};
-use nova_files_network_api::{AskLogin, Connected, NetworkFailure, NetworkService, Share};
+use nova_files_network_api::{AskLogin, Connected, NetworkFailure, NetworkService, Server, Share};
 use zbus::fdo::DBusProxy;
 use zbus::message::Type;
 use zbus::names::BusName;
@@ -15,13 +17,14 @@ use zbus::proxy::CacheProperties;
 use zbus::{MatchRule, MessageStream, Proxy};
 
 use crate::{Bus, connect_within_timeout};
-use mount::{Mount, connected};
+use spec::{Mount, connected};
 
 pub const GVFS: &str = "org.gtk.vfs.Daemon";
 pub const TRACKER_PATH: &str = "/org/gtk/vfs/mounttracker";
 const TRACKER: &str = "org.gtk.vfs.MountTracker";
 const LIST: &str = "ListMounts2";
 const ONLY_SHOWN: bool = true;
+const ALL: bool = false;
 const CHANGES: [&str; 2] = ["Mounted", "Unmounted"];
 const THREAD: &str = "nova-files-dbus-gvfs";
 
@@ -53,6 +56,10 @@ impl NetworkService for Gvfs {
 
     fn connect(&self, share: &Share, ask: AskLogin) -> Result<PathBuf, NetworkFailure> {
         mount::connect(&self.bus, share, ask)
+    }
+
+    fn shares(&self, server: &Server, ask: AskLogin) -> Result<Vec<String>, NetworkFailure> {
+        shares::list(&self.bus, server, ask)
     }
 
     fn disconnect(&self, share: &Share) -> Result<(), NetworkFailure> {

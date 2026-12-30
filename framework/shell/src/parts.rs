@@ -28,26 +28,14 @@ use crate::scene::Scene;
 use crate::text::TextField;
 
 mod cards;
+mod column;
 mod declared;
 mod registry;
 mod window;
 
+pub use column::ShownColumn;
 pub use registry::Parts;
 pub use window::WindowParts;
-
-type ShownCell = Box<dyn Fn(&Entry, &App) -> Option<AnyElement>>;
-
-pub struct ShownColumn {
-    pub head: SharedString,
-    pub selector: &'static str,
-    cell: ShownCell,
-}
-
-impl ShownColumn {
-    pub fn cell(&self, entry: &Entry, cx: &App) -> Option<AnyElement> {
-        (self.cell)(entry, cx)
-    }
-}
 
 trait OpenPart {
     fn peek(&self, envelope: &Envelope, cx: &mut App);
@@ -87,6 +75,7 @@ trait OpenPart {
     fn row_mark(&self, entry: &Entry, cx: &App) -> Option<AnyElement>;
     fn row_picture(&self, entry: &Entry, cx: &App) -> Option<Arc<RenderImage>>;
     fn open_entry(&self, entry: &Entry, path: &Path, cx: &mut App) -> bool;
+    fn enters(&self, folder: &Path, new_tab: bool, cx: &mut App) -> bool;
     fn addressed(&self, address: Option<&str>, cx: &mut App) -> bool;
     fn typed(&self, jump: &Jump, scene: &Scene, cx: &mut App) -> bool;
     fn key_down(&self, event: &KeyDownEvent, scene: &Scene, cx: &mut App) -> bool;
@@ -470,6 +459,15 @@ impl<P: Part> OpenPart for Opened<P> {
                 .opens
                 .iter()
                 .any(|opens| opens(part, entry, path, cx))
+        })
+    }
+
+    fn enters(&self, folder: &Path, new_tab: bool, cx: &mut App) -> bool {
+        self.entity.update(cx, |part, cx| {
+            self.slots
+                .enters
+                .iter()
+                .any(|enters| enters(part, folder, new_tab, cx))
         })
     }
 

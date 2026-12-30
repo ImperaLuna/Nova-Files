@@ -118,7 +118,9 @@ impl MainWindow {
     }
 
     pub fn open_in_new_tab(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        self.new_tab(&Location::Folder(folder), cx);
+        if !self.parts.enters(&folder, true, cx) {
+            self.new_tab(&Location::Folder(folder), cx);
+        }
     }
 
     pub(crate) fn entry_aux_clicked(

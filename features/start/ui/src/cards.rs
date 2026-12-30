@@ -66,7 +66,9 @@ impl StartPart {
         match self.host.rules.root_of(folder) {
             Some(root) if root.at == folder => (
                 root.label.to_string(),
-                root.within.unwrap_or_default().to_string(),
+                root.within
+                    .map(|(server, _)| server.to_string())
+                    .unwrap_or_default(),
             ),
             Some(root) => {
                 let parent = folder.parent().unwrap_or(folder);

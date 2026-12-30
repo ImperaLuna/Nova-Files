@@ -4,16 +4,22 @@ use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
 use nova_files_api::{Failure, JobId, JobTag, Outcome, Password, Tally};
 use nova_files_network_api::{
     Command as NetworkCommand, ConnectId, Connected, Event as NetworkEvent, Login, LoginAsked,
-    NetworkFailure, NetworkList, Share,
+    NetworkFailure, NetworkList, Opened, Server, Share, Target,
 };
-use nova_files_network_ui::NetworkPart;
+use nova_files_network_ui::{NetworkPart, place};
 use nova_files_transfer_api::copy;
 
 use super::*;
 
+mod shares;
+
 const MEDIA: &str = "/net/media";
 const FILMS: &str = "/net/media/Films";
 const PAST_THE_WAIT: Duration = Duration::from_millis(1100);
+
+fn nas() -> Server {
+    media().on()
+}
 
 fn media() -> Share {
     Share::new("nas", None, "media", None)
@@ -70,6 +76,24 @@ impl<'a> Net<'a> {
         self.cx.run_until_parked();
     }
 
+    fn right_click(&mut self, selector: &'static str) {
+        let position = self.cx.debug_bounds(selector).unwrap().center();
+        self.cx.simulate_event(MouseDownEvent {
+            position,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Right,
+            click_count: 1,
+            first_mouse: false,
+        });
+        self.cx.simulate_event(MouseUpEvent {
+            position,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Right,
+            click_count: 1,
+        });
+        self.cx.run_until_parked();
+    }
+
     fn arrive(&mut self, folder: &str) {
         let (id, path) = loop {
             let (id, path) = self.core.next_listing().unwrap();
@@ -123,12 +147,21 @@ impl<'a> Net<'a> {
         self.core.sent()
     }
 
-    fn connect_sent(&mut self) -> (ConnectId, Share) {
+    fn target_sent(&mut self) -> (ConnectId, Target) {
         let sent = self.sent().into_iter().find_map(|command| match command {
-            NetworkCommand::Connect { id, share } => Some((id, share)),
+            NetworkCommand::Connect { id, to } => Some((id, to)),
             _ => None,
         });
         sent.unwrap()
+    }
+
+    fn connect_sent(&mut self) -> (ConnectId, Share) {
+        let (id, to) = self.target_sent();
+        let share = match to {
+            Target::Share(share) => Some(share),
+            Target::Server(_) => None,
+        };
+        (id, share.unwrap())
     }
 
     fn ask_login(&self, id: ConnectId, again: bool) {
@@ -186,7 +219,7 @@ fn a_typed_address_asks_for_the_login_then_opens_the_folder_inside(cx: &mut Test
     net.core.send(network(&["media"], &["media"]));
     net.tell(NetworkEvent::Connected {
         id,
-        result: Ok(PathBuf::from(MEDIA)),
+        result: Ok(Opened::Folder(PathBuf::from(MEDIA))),
     });
     net.arrive(FILMS);
     assert_eq!((net.typed(), net.says()), (None, None));
@@ -198,8 +231,9 @@ fn the_path_starts_at_the_server_and_stops_there(cx: &mut TestAppContext) {
     let mut net = Net::in_media(cx);
     let crumb = |net: &mut Net<'_>, at| net.drawn(at);
     assert!(crumb(&mut net, "crumb-1") && !crumb(&mut net, "crumb-2"));
-    net.view
-        .read_with(net.cx, |view, _| assert_eq!(view.parent(), None));
+    net.view.read_with(net.cx, |view, _| {
+        assert_eq!(view.parent(), Some(place(nas())));
+    });
     net.view
         .update(net.cx, |view, _| view.open(Path::new(FILMS)));
     net.arrive(FILMS);
@@ -255,10 +289,7 @@ fn what_goes_wrong_says_why_and_keeps_the_address(cx: &mut TestAppContext) {
     }
     net.click("island-retry");
     assert_eq!(net.connect_sent().1, media());
-
-    net.type_address("smb://nas");
-    assert_eq!(net.says().as_deref(), Some("nas: no share in the address"));
-    net.click("island-dismiss");
+    net.click("island-cancel");
     assert_eq!(net.says(), None);
 }
 
@@ -277,7 +308,7 @@ fn an_answer_to_a_connect_given_up_is_ignored(cx: &mut TestAppContext) {
     assert_eq!(net.sent(), [NetworkCommand::Cancel(id)]);
     net.tell(NetworkEvent::Connected {
         id,
-        result: Ok(PathBuf::from(MEDIA)),
+        result: Ok(Opened::Folder(PathBuf::from(MEDIA))),
     });
     assert!(net.core.next_listing().is_none());
 }
@@ -292,7 +323,7 @@ fn a_kept_folder_shows_unconnected_and_one_click_opens_it(cx: &mut TestAppContex
     net.core.send(network(&["media"], &["media", "photos"]));
     net.tell(NetworkEvent::Connected {
         id,
-        result: Ok(PathBuf::from(MEDIA)),
+        result: Ok(Opened::Folder(PathBuf::from(MEDIA))),
     });
     net.arrive(MEDIA);
     assert!(net.drawn("network-0-button") && !net.drawn("network-1-button"));
@@ -309,21 +340,7 @@ fn the_menu_keeps_a_folder_and_lets_it_go(cx: &mut TestAppContext) {
     let mut net = Net::open(cx, network(&["media"], &[]));
     for (kept, keep) in [(vec![], true), (vec!["media"], false)] {
         net.tell(network(&["media"], &kept));
-        let position = net.cx.debug_bounds("network-0").unwrap().center();
-        net.cx.simulate_event(MouseDownEvent {
-            position,
-            modifiers: Modifiers::none(),
-            button: MouseButton::Right,
-            click_count: 1,
-            first_mouse: false,
-        });
-        net.cx.simulate_event(MouseUpEvent {
-            position,
-            modifiers: Modifiers::none(),
-            button: MouseButton::Right,
-            click_count: 1,
-        });
-        net.cx.run_until_parked();
+        net.right_click("network-0");
         net.click("menu-2");
         let share = media();
         assert_eq!(net.sent(), [NetworkCommand::Keep { share, keep }]);

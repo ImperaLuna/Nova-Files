@@ -155,7 +155,7 @@ impl MainWindow {
                 },
                 cx,
             ),
-            Some(ClickAnswer::Open) => self.open_entry(id),
+            Some(ClickAnswer::Open) => self.open_entry(id, cx),
             Some(ClickAnswer::Select) => self.reselect_in_place(
                 |before, picks| Some(Selection::clicked(before, listing, id, click, picks)),
                 cx,
@@ -334,7 +334,7 @@ impl MainWindow {
             && folder.kind == EntryKind::Folder
         {
             let id = folder.id;
-            self.open_entry(id);
+            self.open_entry(id, cx);
             cx.notify();
             return;
         }

@@ -12,13 +12,15 @@ use std::collections::HashMap;
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use nova_files_api::Password;
 use nova_files_dbus::{GVFS, GVFS_PATH, Gvfs};
 use nova_files_network_api::{
-    AskLogin, Connected, Login, LoginAnswer, LoginAsked, NetworkFailure, NetworkService as _, Share,
+    AskLogin, Connected, Login, LoginAnswer, LoginAsked, NetworkFailure, NetworkService as _,
+    Server, Share,
 };
 use nova_files_test_folder::TestFolder;
 use zbus::blocking::Connection;
@@ -58,6 +60,8 @@ struct Tracker {
     folders: PathBuf,
     mounted: Arc<Mutex<Vec<Mount>>>,
     replies: Arc<Mutex<Vec<Reply>>>,
+    shares: Arc<Mutex<Vec<(&'static str, u32)>>>,
+    lost_server: Arc<AtomicBool>,
 }
 
 struct Mounted(Tracker);
@@ -79,8 +83,10 @@ enum Gio {
 #[interface(name = "org.gtk.vfs.MountTracker")]
 impl Tracker {
     #[zbus(name = "ListMounts2")]
-    fn list_mounts2(&self, _shown: bool) -> Vec<Mount> {
-        self.mounted.lock().unwrap().clone()
+    fn list_mounts2(&self, only_shown: bool) -> Vec<Mount> {
+        let mut mounts = self.mounted.lock().unwrap().clone();
+        mounts.retain(|mount| !only_shown || mount.8);
+        mounts
     }
 
     async fn mount_location(
@@ -91,7 +97,12 @@ impl Tracker {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> Result<(), Gio> {
         assert_eq!(spec.0, b"/\0", "GVfs crashes on an empty prefix");
-        let share = text(&spec.1, "share");
+        let is_share = spec.1.contains_key("share");
+        let share = if is_share {
+            text(&spec.1, "share")
+        } else {
+            String::new()
+        };
         if share == "missing" {
             return Err(Gio::Code0(
                 "Failed to mount Windows share: No such file or directory".to_owned(),
@@ -113,7 +124,12 @@ impl Tracker {
         }
         let folder = self.folders.join(&share);
         fs::create_dir_all(&folder).unwrap();
-        let mount = mount(connection.unique_name().unwrap().as_str(), &folder, spec.1);
+        let owner = connection.unique_name().unwrap().as_str();
+        let mut mount = mount(owner, &folder, spec.1);
+        if !is_share {
+            self.lost_server.store(false, Ordering::SeqCst);
+            (mount.8, mount.9) = (false, bytes(""));
+        }
         self.mounted.lock().unwrap().push(mount.clone());
         Self::mounted(&emitter, mount).await?;
         Ok(())
@@ -126,8 +142,51 @@ impl Tracker {
     async fn unmounted(emitter: &SignalEmitter<'_>, mount: Mount) -> zbus::Result<()>;
 }
 
+type Info = Vec<(String, u32, OwnedValue)>;
+
+fn info(name: &str, kind: u32) -> Info {
+    let owned = |value: Value<'_>| value.try_to_owned().unwrap();
+    vec![
+        ("standard::type".to_owned(), 1, owned(Value::from(kind))),
+        (
+            "standard::name".to_owned(),
+            1,
+            owned(Value::from(bytes(name))),
+        ),
+    ]
+}
+
 #[interface(name = "org.gtk.vfs.Mount")]
 impl Mounted {
+    #[expect(clippy::too_many_arguments, reason = "GVfs's own method")]
+    async fn enumerate(
+        &self,
+        path: Vec<u8>,
+        listener: String,
+        attributes: String,
+        _flags: u32,
+        _uri: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(connection)] connection: &zbus::Connection,
+    ) -> fdo::Result<()> {
+        assert_eq!(path, b"/\0");
+        assert_eq!(attributes, "standard::name,standard::type");
+        let asker = header.sender().unwrap().to_owned();
+        let interface = "org.gtk.vfs.Enumerator";
+        let listener = zbus::Proxy::new(connection, asker, listener, interface).await?;
+        let mut shares = self.0.shares.lock().unwrap().clone();
+        if self.0.lost_server.load(Ordering::SeqCst) {
+            shares.clear();
+        }
+        for (name, kind) in shares {
+            listener
+                .call::<_, _, ()>("GotInfo", &(vec![info(name, kind)],))
+                .await?;
+        }
+        listener.call::<_, _, ()>("Done", &()).await?;
+        Ok(())
+    }
+
     async fn unmount(
         &self,
         _owner: String,
@@ -180,6 +239,8 @@ impl StandIn {
             folders: folders.path().to_path_buf(),
             mounted: Arc::default(),
             replies: Arc::default(),
+            shares: Arc::default(),
+            lost_server: Arc::default(),
         };
         let connection = Builder::address(bus.address.as_str())
             .unwrap()
@@ -319,4 +380,40 @@ fn shares_are_followed_as_they_come_and_go_and_other_mounts_are_left_out() {
     assert_eq!(service.disconnect(&media), Ok(()));
     assert_eq!(next(), []);
     assert_eq!(service.disconnect(&media), Ok(()), "already done");
+}
+
+#[test]
+fn a_server_lists_its_shares_and_logs_in_only_the_first_time() {
+    const SHARE: u32 = 6;
+    const WORKGROUP: u32 = 5;
+    let (bus, listens) = (PrivateBus::start(), server());
+    let gvfs = StandIn::start(&bus);
+    let nas = Server {
+        name: "127.0.0.1".to_owned(),
+        port: Some(listens.local_addr().unwrap().port()),
+        user: None,
+    };
+    *gvfs.tracker.shares.lock().unwrap() =
+        vec![("media", SHARE), ("HOME", WORKGROUP), ("C$", SHARE)];
+    let service = Gvfs::new(bus.bus());
+    let give_up = || answering(Vec::new()).0;
+    assert_eq!(
+        service.shares(&nas, give_up()),
+        Err(NetworkFailure::Cancelled)
+    );
+    let (ask, _) = answering(vec![login("me", RIGHT, false)]);
+    let names: Result<_, NetworkFailure> = Ok(vec!["media".to_owned(), "C$".to_owned()]);
+    assert_eq!(service.shares(&nas, ask), names);
+    assert_eq!(service.shares(&nas, give_up()), names);
+
+    gvfs.tracker.lost_server.store(true, Ordering::SeqCst);
+    let right = || answering(vec![login("me", RIGHT, false)]).0;
+    assert_eq!(service.shares(&nas, right()), names, "asked afresh");
+    gvfs.tracker.shares.lock().unwrap().clear();
+    assert_eq!(service.shares(&nas, right()), Ok(Vec::new()));
+    drop(listens);
+    assert_eq!(
+        service.shares(&nas, give_up()),
+        Err(NetworkFailure::Unreachable)
+    );
 }
