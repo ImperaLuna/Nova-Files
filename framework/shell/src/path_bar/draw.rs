@@ -248,18 +248,13 @@ fn fill() -> AnyElement {
 }
 
 fn types_on_click(shell: Div, bar: &Entity<PathBar>, from: Option<PathBuf>) -> Stateful<Div> {
-    let shell = shell.id("path-shell");
-    match from {
-        Some(folder) => {
-            let typing = bar.clone();
-            shell
-                .cursor_text()
-                .on_click(move |_: &ClickEvent, window, cx| {
-                    typing.update(cx, |bar, cx| bar.start_typing(&folder, window, cx));
-                })
-        }
-        None => shell,
-    }
+    let typing = bar.clone();
+    shell
+        .id("path-shell")
+        .cursor_text()
+        .on_click(move |_: &ClickEvent, window, cx| {
+            typing.update(cx, |bar, cx| bar.start_typing(from.as_deref(), window, cx));
+        })
 }
 
 fn crumb_box(index: usize, crumb: &Crumb, colors: &Colors) -> Stateful<Div> {

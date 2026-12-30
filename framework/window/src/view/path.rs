@@ -29,11 +29,9 @@ impl MainWindow {
     }
 
     pub(super) fn type_path(&self, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        let Some(folder) = self.listed_at().map(Path::to_path_buf) else {
-            return;
-        };
+        let from = self.listed_at();
         self.path_bar
-            .update(cx, |bar, cx| bar.start_typing(&folder, window, cx));
+            .update(cx, |bar, cx| bar.start_typing(from, window, cx));
     }
 
     pub fn path_menu_names(&self, cx: &gpui::App) -> Option<Vec<String>> {
