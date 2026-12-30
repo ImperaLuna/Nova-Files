@@ -23,7 +23,7 @@ impl MainWindow {
         colors: &Colors,
         cx: &Context<Self>,
     ) -> Vec<(u8, Stateful<Div>)> {
-        let tree = at == SidebarAt::Tree && !narrow;
+        let tree = matches!(at, SidebarAt::Tree | SidebarAt::Network) && !narrow;
         self.parts
             .sidebar(at, &self.scene(cx), cx)
             .into_iter()

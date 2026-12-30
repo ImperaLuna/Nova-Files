@@ -7,6 +7,7 @@ mod login;
 mod page;
 mod rows;
 mod several;
+mod trees;
 mod waiting;
 
 use std::collections::VecDeque;
@@ -25,10 +26,12 @@ use nova_files_shell::{FolderRoot, Host, Location, NavEvent, Part, SidebarAt, Sl
 
 use connecting::{Connecting, From};
 use copies::{Broken, Copies};
+use trees::Trees;
 use waiting::Waiting;
 
 pub use island::Said;
 pub use page::{SharesPage, place};
+pub use trees::rows as tree_rows;
 
 const OWNER: &str = "network";
 
@@ -44,6 +47,7 @@ pub struct NetworkPart {
     arriving: Option<(PathBuf, From)>,
     several: Option<VecDeque<Share>>,
     leaving: Option<Server>,
+    trees: Trees,
     _watching: Vec<Subscription>,
 }
 
@@ -218,6 +222,7 @@ impl NetworkPart {
             self.go_home(cx);
         }
         self.leave_list(cx);
+        self.plant_trees(cx);
     }
 
     fn go_home(&self, cx: &mut Context<Self>) {
@@ -229,7 +234,11 @@ impl NetworkPart {
         if self.leaving.as_ref().is_none_or(still) {
             return;
         }
-        let on_its_list = self.leaving.take().is_some_and(|server| {
+        let left = self.leaving.take();
+        if let Some(server) = &left {
+            self.close_tree(&Target::Server(server.clone()));
+        }
+        let on_its_list = left.is_some_and(|server| {
             let scene = self.host.scene(cx);
             scene
                 .on_page::<SharesPage>()
@@ -310,6 +319,7 @@ impl NetworkPart {
 
     fn listed(&mut self, listing: &Listing, _: bool, cx: &mut Context<Self>) {
         self.arriving = None;
+        self.follow(listing, cx);
         if let Some(share) = self.share_holding(&listing.path).cloned() {
             self.answers(&share, cx);
         }
@@ -362,6 +372,7 @@ impl Part for NetworkPart {
             arriving: None,
             several: None,
             leaving: None,
+            trees: Trees::default(),
             _watching: vec![left, going],
         }
     }
@@ -377,6 +388,7 @@ impl Part for NetworkPart {
         slots.listing_page::<SharesPage>(SharesPage::list);
         slots.crumbs::<SharesPage>(|_, page, _| page::crumbs(page));
         slots.sidebar(SidebarAt::Drives, rows::rows);
+        slots.sidebar(SidebarAt::Network, trees::rows);
         slots.row_menu(rows::row_menu);
         slots.island(island::applies, island::island);
     }

@@ -119,6 +119,7 @@ impl MainWindow {
             selected: self.selected_len(),
             picker: self.host.opening.is_some(),
             searching: self.searching(),
+            filtering: self.filtering(),
             showing: self.showing(cx),
         }
     }
@@ -290,6 +291,7 @@ impl MainWindow {
             details_only: self.details_only(),
             cursor: self.cursor(),
             showing: self.showing(cx),
+            filtering: self.filtering(),
         };
         let page = match &shown.location {
             Some(Location::Page(page)) => Some(page.clone()),

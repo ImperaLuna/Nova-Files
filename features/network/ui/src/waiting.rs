@@ -134,6 +134,7 @@ impl NetworkPart {
             let server = share.on();
             let first = !self.gone.iter().any(|gone| gone.same_server(share));
             self.gone.push(share.clone());
+            self.branch_gone(share);
             if first {
                 self.check_others_on(&server);
             }
@@ -201,14 +202,14 @@ impl NetworkPart {
     pub(crate) fn ask_about(
         &mut self,
         share: Share,
-        (row, wanted): (Target, Location),
+        (row, wanted): (Target, Option<Location>),
         cx: &mut Context<Self>,
     ) {
         let gone = Showing::Gone {
             share,
             row,
             checking: false,
-            wanted: Some(wanted),
+            wanted,
         };
         self.show(Some(gone), cx);
     }

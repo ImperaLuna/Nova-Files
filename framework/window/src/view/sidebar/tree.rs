@@ -8,31 +8,46 @@ use nova_files_shell::{SidebarAt, SidebarRow};
 use super::super::full_name::full_name_on_hover;
 use super::part_rows::expander_button;
 use super::{icon, inside_edge, section_head};
-use crate::theme::{Colors, radius, size, text};
+use crate::theme::{Colors, opacity, radius, size, text};
 use crate::window::MainWindow;
 
 const LABEL: &str = "This computer";
+const NETWORK_LABEL: &str = "Network";
 
 impl MainWindow {
     pub(super) fn tree_section(&self, cx: &Context<Self>) -> Div {
-        let colors = Colors::of(cx);
-        let mut ranked = self.part_rows(SidebarAt::Tree, false, &colors, cx);
+        let rows = self.ranked_rows(SidebarAt::Tree, cx);
+        self.tree_part(SidebarAt::Tree, LABEL, rows, cx)
+    }
+
+    pub(super) fn network_section(&self, cx: &Context<Self>) -> Option<Div> {
+        let rows = self.ranked_rows(SidebarAt::Network, cx);
+        (!rows.is_empty()).then(|| self.tree_part(SidebarAt::Network, NETWORK_LABEL, rows, cx))
+    }
+
+    fn ranked_rows(&self, at: SidebarAt, cx: &Context<Self>) -> Vec<Stateful<Div>> {
+        let mut ranked = self.part_rows(at, false, &Colors::of(cx), cx);
         ranked.sort_by_key(|(rank, _)| *rank);
+        ranked.into_iter().map(|(_, row)| row).collect()
+    }
+
+    fn tree_part(
+        &self,
+        at: SidebarAt,
+        label: &'static str,
+        rows: Vec<Stateful<Div>>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let colors = Colors::of(cx);
         div()
             .flex()
             .flex_col()
             .child(section_head(
-                LABEL,
-                self.part_buttons(SidebarAt::Tree, &colors, cx),
+                label,
+                self.part_buttons(at, &colors, cx),
                 &colors,
             ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(size::PLACE_GAP)
-                    .children(ranked.into_iter().map(|(_, row)| row)),
-            )
+            .child(div().flex().flex_col().gap(size::PLACE_GAP).children(rows))
     }
 
     pub(super) fn tree_row(
@@ -84,6 +99,7 @@ impl MainWindow {
             .rounded(radius::ROW)
             .whitespace_nowrap()
             .hover(|row| row.bg(colors.hover))
+            .when(place.dimmed, |row| row.opacity(opacity::DIMMED))
             .when(place.here, |row| {
                 row.text_color(colors.text).font_weight(text::STRONG_WEIGHT)
             })

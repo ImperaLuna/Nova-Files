@@ -68,7 +68,11 @@ impl MainWindow {
                     .pb(size::GAP)
                     .overflow_y_scroll()
                     .child(places)
-                    .when(!narrow, |scroll| scroll.child(self.tree_section(cx)))
+                    .when(!narrow, |scroll| {
+                        scroll
+                            .child(self.tree_section(cx))
+                            .children(self.network_section(cx))
+                    })
                     .children(scrolled),
             )
             .children(kept)

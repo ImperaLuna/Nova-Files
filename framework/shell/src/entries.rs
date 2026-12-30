@@ -32,6 +32,7 @@ pub struct Shown {
     pub details_only: bool,
     pub cursor: Option<usize>,
     pub showing: Showing,
+    pub filtering: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +77,10 @@ impl Entries {
 
     pub const fn picker(&self) -> bool {
         self.shown.picker
+    }
+
+    pub(crate) const fn filtering(&self) -> bool {
+        self.shown.filtering
     }
 
     pub fn searching(&self) -> bool {

@@ -6,7 +6,7 @@ use nova_files_picker_api::{PickId, PickKind, PickReply, PickRequest};
 use nova_files_picker_ui::PickOpening;
 use nova_files_places_ui::PlacesPart;
 use nova_files_shell::{
-    Host, KnownFolder, KnownFolders, Location, Look, Part, Parts, Published, RowItem,
+    Host, KnownFolder, KnownFolders, Location, Look, Opening, Part, Parts, Published, RowItem,
     SectionButton, SidebarAt, SidebarRow, Slots, assets::Icon,
 };
 
@@ -209,9 +209,7 @@ fn a_part_button_on_a_section_head_runs(cx: &mut TestAppContext) {
     assert_eq!(ADDED.get(), 1);
 }
 
-#[gpui::test]
-fn the_picker_shows_part_rows_without_their_menu_or_head_buttons(cx: &mut TestAppContext) {
-    let (view, cx) = rowed_window(cx);
+pub fn picking() -> Opening {
     let request = Box::new(PickRequest {
         id: PickId(7),
         kind: PickKind::Open {
@@ -227,8 +225,14 @@ fn the_picker_shows_part_rows_without_their_menu_or_head_buttons(cx: &mut TestAp
         types: None,
         reply: PickReply::new(|_| {}),
     });
+    PickOpening::of(request)
+}
+
+#[gpui::test]
+fn the_picker_shows_part_rows_without_their_menu_or_head_buttons(cx: &mut TestAppContext) {
+    let (view, cx) = rowed_window(cx);
     view.update_in(cx, |view, window, cx| {
-        view.open_as(PickOpening::of(request), window, cx);
+        view.open_as(picking(), window, cx);
     });
     cx.run_until_parked();
 

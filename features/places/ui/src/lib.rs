@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-mod folder_tree;
 mod pinning;
 mod shown;
 mod tree;
@@ -16,7 +15,6 @@ use nova_files_shell::{
     Slots,
 };
 
-pub use folder_tree::{Toggle, TreeRow};
 pub use shown::{HOME_LABEL, Shown, folder_name, known, shown};
 pub use tree::TreePart;
 
