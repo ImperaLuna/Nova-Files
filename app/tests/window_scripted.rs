@@ -1,5 +1,6 @@
 #![expect(clippy::unwrap_used, reason = "test setup should fail loudly")]
 
+mod scripted_archives;
 mod scripted_core;
 mod scripted_drives;
 mod scripted_follow;

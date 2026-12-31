@@ -3801,6 +3801,7 @@ dependencies = [
  "gpui",
  "nova-files-api",
  "nova-files-archives-api",
+ "nova-files-open-api",
  "nova-files-shell",
 ]
 
