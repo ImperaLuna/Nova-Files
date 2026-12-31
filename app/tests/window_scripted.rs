@@ -1,5 +1,6 @@
 #![expect(clippy::unwrap_used, reason = "test setup should fail loudly")]
 
+mod scripted_archives;
 mod scripted_core;
 mod scripted_drives;
 mod scripted_follow;
@@ -19,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{Entity, Point, TestAppContext, VisualTestContext, point, px};
+use gpui::{Entity, Point, Subscription, TestAppContext, VisualTestContext, point, px};
 use nova_files_api::{
     ClientId, Command, CoreMessage, Details, Entry, EntryId, EntryKind, Event, Fit, HiddenFiles,
     Listing, ListingId, Message, Mode, Order, Palette, SortKey, Theme, ThumbnailSize, Unreadable,
@@ -31,6 +32,7 @@ use nova_files_preview_ui::{PreviewPart, Previewed};
 use nova_files_settings_api::{
     self as settings_api, Appearance, SettingChange, Settings, Thumbnails,
 };
+use nova_files_shell::NavEvent;
 use nova_files_thumbnails_api::Event as ThumbnailsEvent;
 use nova_files_thumbnails_ui::ThumbnailsPart;
 use nova_files_window::{Colors, MainWindow};
@@ -74,6 +76,23 @@ fn answer_listing(core: &mut Core, count: u32) -> ListingId {
         folders: None,
     }));
     id
+}
+
+fn times_left(
+    view: &Entity<MainWindow>,
+    cx: &mut VisualTestContext,
+) -> (Rc<Cell<usize>>, Subscription) {
+    let nav = view.read_with(cx, |view, _| view.host().nav.clone());
+    let left = Rc::new(Cell::new(0));
+    let heard = Rc::clone(&left);
+    let hearing = cx.update(|_, cx| {
+        cx.subscribe(&nav, move |_, event: &NavEvent, _| {
+            if *event == NavEvent::Left {
+                heard.set(heard.get() + 1);
+            }
+        })
+    });
+    (left, hearing)
 }
 
 const fn sized(size: u64) -> Details {

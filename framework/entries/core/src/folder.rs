@@ -21,7 +21,12 @@ const LONGEST_REST: Duration = Duration::from_secs(30);
 pub type Inner = Result<(Vec<Entry>, Vec<Details>), Unreadable>;
 
 pub trait InnerFolders: Send + Sync {
-    fn list(&self, path: &Path, order: Order, hidden: HiddenFiles) -> Option<Inner>;
+    fn list(
+        &self,
+        path: &Path,
+        shown: (Order, HiddenFiles),
+        stopped: &dyn Fn() -> bool,
+    ) -> Option<Inner>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -101,10 +106,13 @@ fn read_and_send(
         Ok(entries) => list::keep_named(list::keep_shown(entries, hidden), &shown.filter),
         Err(Stopped::Unreadable(reason)) => {
             let elsewhere = (shown.archives == Archives::Enter)
-                .then(|| listed_inside(inner, (path, reason), order, hidden))
+                .then(|| listed_inside(inner, (path, reason), (order, hidden), &cancelled))
                 .flatten()
                 .map(|listed| list::keep_named_known(listed, &shown.filter))
                 .and_then(|listed| order::arrange_known(listed, order, job.kinds(), cancelled));
+            if cancelled() {
+                return;
+            }
             let place = (id, path.to_path_buf());
             send_inner(job, place, elsewhere.unwrap_or(Err(reason)));
             return;
@@ -126,13 +134,13 @@ fn read_and_send(
 fn listed_inside(
     inner: &dyn InnerFolders,
     (path, reason): (&Path, Unreadable),
-    order: Order,
-    hidden: HiddenFiles,
+    shown: (Order, HiddenFiles),
+    stopped: &dyn Fn() -> bool,
 ) -> Option<Inner> {
     if !matches!(reason, Unreadable::NotAFolder | Unreadable::Missing) {
         return None;
     }
-    let listed = inner.list(path, order, hidden)?;
+    let listed = inner.list(path, shown, stopped)?;
     Some(listed.map_err(|inner_reason| {
         if path.is_file() {
             Unreadable::NotAFolder

@@ -230,7 +230,11 @@ impl Inside {
             .find(|folder| DirBuilder::new().mode(FOLDER_MODE).create(folder).is_ok())
     }
 
-    pub fn tree(&self, archive: &Path) -> Result<Arc<Tree>, Unreadable> {
+    pub fn tree(
+        &self,
+        archive: &Path,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Arc<Tree>, Unreadable> {
         let metadata = fs::metadata(archive)
             .map_err(|error| nova_files_entries_core::list::unreadable(&error))?;
         let stamp = (metadata.len(), metadata.modified().ok());
@@ -239,7 +243,9 @@ impl Inside {
             return Ok(tree);
         }
         let archiver = self.archiver.as_ref().ok_or(Unreadable::NotAFolder)?;
-        let entries = archiver.list(archive).map_err(unreadable)?;
+        let entries = archiver
+            .list_locked(archive, None, stopped)
+            .map_err(unreadable)?;
         let tree = Arc::new(Tree::of(&entries));
         self.lock().keep(archive, stamp, Arc::clone(&tree));
         Ok(tree)
@@ -251,10 +257,15 @@ impl Inside {
 }
 
 impl InnerFolders for Inside {
-    fn list(&self, path: &Path, order: Order, hidden: HiddenFiles) -> Option<Inner> {
+    fn list(
+        &self,
+        path: &Path,
+        (order, hidden): (Order, HiddenFiles),
+        stopped: &dyn Fn() -> bool,
+    ) -> Option<Inner> {
         let within = within(path)?;
         let listed = self
-            .tree(&within.archive)
+            .tree(&within.archive, stopped)
             .and_then(|tree| tree.folder(&within.inner));
         Some(listed.map(|listed| arrange(listed, order, hidden)))
     }

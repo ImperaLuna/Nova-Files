@@ -9,16 +9,17 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Context, SharedString, Subscription, Window};
-use nova_files_api::{Event as CoreEvent, Listing, Operation};
+use nova_files_api::{Entry, Event as CoreEvent, Listing, ListingId, Operation};
 use nova_files_archives_api::{
     Command, Compress as CompressJob, Event, Extract, ExtractTo, PASSWORD_NEEDED, PASSWORD_TO_LOCK,
     PASSWORD_WRONG, Packing,
 };
+use nova_files_open_api as open_api;
 use nova_files_shell::actions::RenameSelected;
 use nova_files_shell::assets::Icon;
 use nova_files_shell::{
-    Allow, FolderRules, Host, Location, MenuAt, MenuGroup, MenuItem, Part, Placed, RenameWhenMade,
-    Scene, SelectionMade, Slots, command_spec,
+    Allow, FolderRules, Host, Location, MenuAt, MenuGroup, MenuItem, NavEvent, Part, Placed,
+    RenameWhenMade, Scene, SelectionMade, Slots, command_spec,
 };
 
 use naming::opens;
@@ -91,6 +92,7 @@ pub struct ArchivesPart {
     made: RenameWhenMade,
     folder: Option<PathBuf>,
     inside: Option<PathBuf>,
+    entering: Option<PathBuf>,
     choice: Choice,
     picking: Option<Picking>,
     password: Option<password::Asked>,
@@ -123,6 +125,38 @@ impl ArchivesPart {
             }
         }
         cx.notify();
+    }
+
+    fn enter(&mut self, entry: &Entry, path: &Path, cx: &mut Context<Self>) -> bool {
+        let changeable = path
+            .parent()
+            .is_some_and(|folder| self.host.rules.for_folder(folder).allows(Allow::Change));
+        if !changeable || !opens(entry, self.seven) || self.host.scene(cx).picker {
+            return false;
+        }
+        let alone = self.host.entries.read(cx).selected().len() <= 1;
+        let place = Location::from(path);
+        self.entering = alone.then(|| path.to_owned());
+        self.host.nav.update(cx, |nav, cx| {
+            cx.emit(NavEvent::Left);
+            if alone {
+                nav.go(place, cx);
+            } else {
+                nav.open_in_new_tab(place, cx);
+            }
+        });
+        true
+    }
+
+    fn refused(&mut self, _: ListingId, path: &Path, _: &mut Context<Self>) {
+        let Some(archive) = self.entering.take_if(|archive| archive == path) else {
+            return;
+        };
+        let open = open_api::Command::OpenFile {
+            path: archive,
+            activation: None,
+        };
+        self.host.link.send(open).ok();
     }
 
     fn archives(&self, cx: &App) -> Vec<PathBuf> {
@@ -268,6 +302,7 @@ impl ArchivesPart {
             self.folder = Some(listing.path.clone());
             self.picking = None;
             self.inside = None;
+            self.entering = None;
             let folder = listing.path.clone();
             self.host.link.send(Command::ArchiveOf { folder }).ok();
         }
@@ -362,6 +397,7 @@ impl Part for ArchivesPart {
             made: RenameWhenMade::default(),
             folder: None,
             inside: None,
+            entering: None,
             choice: Choice::default(),
             picking: None,
             password: None,
@@ -372,6 +408,9 @@ impl Part for ArchivesPart {
     fn slots(slots: &mut Slots<Self>) {
         slots.on_event(Self::answered);
         slots.sends::<Command>();
+        slots.sends::<open_api::Command>();
+        slots.opens(Self::enter);
+        slots.refused(Self::refused);
         slots.command(&EXTRACT_HERE, has_archives, Self::extract_here);
         slots.command(&EXTRACT_TO, has_archives, Self::extract_to);
         slots.command(&EXTRACT_ALL, in_archive, Self::extract_all);

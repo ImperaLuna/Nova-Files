@@ -272,3 +272,45 @@ async fn extract_all_leaves_with_the_archive(cx: &mut TestAppContext) {
 
     assert!(cx.debug_bounds("extract-all").is_none());
 }
+
+#[gpui::test]
+async fn double_clicking_an_archive_goes_inside_and_back_leaves_it(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = archive_tree("archive-enter");
+    let home = TempFolder::tree("archive-enter-home");
+    let archiver = fake_helper(&home, HOLDS_ONE_FILE);
+    let inside = tree.path().join("bundle.zip");
+    let (view, cx) =
+        window_with_archiver(cx, (tree.path(), home.path()), Vec::new(), Some(archiver));
+    wait_for_folder(&view, cx, tree.path()).await;
+
+    double_click(cx, "entry-1");
+    wait_for_folder(&view, cx, &inside).await;
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |view, _| view.entry_names()),
+        ["inner.zip"]
+    );
+    assert!(cx.debug_bounds("extract-all").is_some());
+
+    view.update(cx, MainWindow::go_back);
+    wait_for_folder(&view, cx, tree.path()).await;
+}
+
+#[gpui::test]
+async fn a_picker_picks_an_archive_double_clicked(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::start();
+    let tree = archive_tree("archive-picked");
+    let (view, cx) = open_on(cx, tree.path()).await;
+    let (request, answers) = pick_request(OPEN_ONE);
+    view.update_in(cx, |view, window, cx| view.set_pick(request, window, cx));
+
+    double_click(cx, "entry-1");
+    assert_eq!(
+        answers.try_recv(),
+        Ok(PickAnswer::Picked {
+            paths: vec![tree.path().join("bundle.zip")],
+            filter: None
+        })
+    );
+}
