@@ -12,6 +12,7 @@ use super::*;
 const WAIT: Duration = Duration::from_secs(5);
 const KNOWN: &str = "/no-such-folder-for-nova-files/a.zip/in";
 const BROKEN: &str = "/no-such-folder-for-nova-files/b.zip/in";
+const ENDLESS: &str = "/no-such-folder-for-nova-files/c.zip/in";
 
 struct Plain;
 
@@ -30,7 +31,12 @@ impl Icons for Plain {
 struct OneArchive;
 
 impl InnerFolders for OneArchive {
-    fn list(&self, path: &Path, _: Order, _: HiddenFiles) -> Option<Inner> {
+    fn list(
+        &self,
+        path: &Path,
+        _: (Order, HiddenFiles),
+        stopped: &dyn Fn() -> bool,
+    ) -> Option<Inner> {
         let entry = Entry {
             id: EntryId(0),
             name: "inside.txt".into(),
@@ -38,6 +44,12 @@ impl InnerFolders for OneArchive {
         };
         match path.to_str() {
             Some(KNOWN) => Some(Ok((vec![entry], vec![Details::default()]))),
+            Some(ENDLESS) => {
+                while !stopped() {
+                    thread::yield_now();
+                }
+                Some(Err(Unreadable::Failed))
+            }
             Some(BROKEN) => Some(Err(Unreadable::Failed)),
             _ if path.is_file() => Some(Err(Unreadable::Failed)),
             _ => None,
@@ -114,4 +126,24 @@ fn nothing_inside_an_archive_is_listed_when_archives_are_skipped() {
         panic!("expected no listing");
     };
     assert_eq!(reason, Unreadable::Missing);
+}
+
+#[test]
+fn leaving_an_inner_folder_stops_reading_it_and_says_nothing() {
+    let (sender, events): (_, Receiver<Event>) = mpsc::channel();
+    let icons: Arc<dyn Icons> = Arc::new(Plain);
+    let client = Client::new(Arc::new(sender), None, &icons);
+    let inner: Arc<dyn InnerFolders> = Arc::new(OneArchive);
+
+    list_folder(
+        &client,
+        (ListingId(1), ENDLESS.into()),
+        Shown::default(),
+        &inner,
+        None,
+    );
+    drop(client.start_listing(ListingId(2)));
+    drop(client);
+
+    assert_eq!(events.recv().ok(), None);
 }

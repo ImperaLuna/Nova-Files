@@ -51,7 +51,7 @@ fn a_7z_opens_inside_only_with_7_zip_installed(cx: &mut TestAppContext) {
     let (_view, cx, mut core) = holding(cx, &["a.7z"], false);
     cx.simulate_keystrokes("down enter");
     cx.run_until_parked();
-    assert_eq!(handed_to_apps(&mut core), [archive.clone()]);
+    assert_eq!(handed_to_apps(&mut core), std::slice::from_ref(&archive));
 
     core.send(archives_api::Event::Formats { seven: true });
     cx.run_until_parked();
@@ -103,4 +103,14 @@ fn several_archives_open_in_tabs_of_their_own(cx: &mut TestAppContext) {
 
     assert_eq!(handed_to_apps(&mut core), Vec::<PathBuf>::new());
     assert_eq!(view.read_with(cx, |view, _| view.tab_count()), 3);
+}
+
+#[gpui::test]
+fn going_inside_an_archive_leaves_what_was_opening(cx: &mut TestAppContext) {
+    let (view, cx, _core) = holding(cx, &["a.zip"], false);
+    let (left, _hearing) = times_left(&view, cx);
+
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(left.get(), 1);
 }

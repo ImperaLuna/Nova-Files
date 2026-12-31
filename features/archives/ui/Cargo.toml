@@ -1,7 +1,8 @@
 # nova-files-archives-ui
 #
-# Archives' window half: going inside an archive, Extract here, Extract to… and Compress in the
-# right-click menu, and the rename field on an archive just made.
+# Archives' window half: going inside an archive, Extract here, Extract to…
+# and Compress in the right-click menu, and the rename field on an archive
+# just made.
 #
 # Allowed outside crates:
 # - gpui

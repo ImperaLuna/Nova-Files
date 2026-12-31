@@ -18,8 +18,8 @@ use nova_files_open_api as open_api;
 use nova_files_shell::actions::RenameSelected;
 use nova_files_shell::assets::Icon;
 use nova_files_shell::{
-    Allow, FolderRules, Host, Location, MenuAt, MenuGroup, MenuItem, Part, Placed, RenameWhenMade,
-    Scene, SelectionMade, Slots, command_spec,
+    Allow, FolderRules, Host, Location, MenuAt, MenuGroup, MenuItem, NavEvent, Part, Placed,
+    RenameWhenMade, Scene, SelectionMade, Slots, command_spec,
 };
 
 use naming::opens;
@@ -138,6 +138,7 @@ impl ArchivesPart {
         let place = Location::from(path);
         self.entering = alone.then(|| path.to_owned());
         self.host.nav.update(cx, |nav, cx| {
+            cx.emit(NavEvent::Left);
             if alone {
                 nav.go(place, cx);
             } else {
